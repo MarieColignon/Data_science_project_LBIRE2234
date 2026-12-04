@@ -47,8 +47,7 @@ DEFAULT_COCO = ["person", "bicycle", "car", "motorcycle", "bus", "truck", "chair
                 "cat", "dog", "horse", "sheep", "cow", "traffic light", "umbrella"]
 
 # Objets décrits par du texte pour YOLOE (en anglais : l'encodeur de texte est entraîné en anglais)
-DEFAULT_EXTRA = ["utility pole", "electricity pylon tower", "pylon", "traffic sign", "railway signal",
-                 "level crossing barrier", "awning", "wooden box"]
+DEFAULT_EXTRA = ["utility pole", "pylon", "railway signal", "level crossing barrier", "awning"]
 
 IMG_EXT = {".jpg", ".jpeg", ".png"}
 
