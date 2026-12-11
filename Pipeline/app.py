@@ -1,0 +1,464 @@
+# -*- coding: utf-8 -*-
+import csv
+import json
+import os
+import re
+import threading
+import traceback
+import unicodedata
+import urllib.request
+import webbrowser
+from pathlib import Path
+
+import cv2
+import numpy as np
+import pandas as pd
+from flask import Flask, Response, jsonify, render_template, request, send_from_directory
+
+import main as pipeline_main
+
+app = Flask(__name__)
+BASE_DIR = Path(__file__).resolve().parent
+FICHIER_DONNEES = BASE_DIR / "donnees.json"
+
+DOSSIER_STOCKAGE = BASE_DIR / "videos_stockees"
+DOSSIER_STOCKAGE.mkdir(parents=True, exist_ok=True)
+
+DOSSIER_CACHE_TUILES = BASE_DIR / "tuiles_cache"
+DOSSIER_CACHE_TUILES.mkdir(parents=True, exist_ok=True)
+
+_LOCK_RUN = threading.Lock()
+videos_enregistrees = []
+etat_analyse = {
+    "en_cours": False,
+    "message": "En attente",
+    "dernier_rapport": None,
+    "dernier_rapport_url": None,
+    "dossier_output": None,
+}
+
+
+# =============================================================================
+# 1. LECTURE DU CSV DES STANDARDS FERROVIAIRES (+ BELGIQUE)
+# =============================================================================
+def charger_standards_ferroviaires():
+    chemin_csv = BASE_DIR / "standard_ferroviaire_Afrique.csv"
+    standards_par_iso3 = {
+        "BEL": ["Standard gauge (1435 mm)", "Metric / Tramway (1000 mm)"],
+    }
+    if not chemin_csv.exists():
+        return standards_par_iso3
+
+    with open(chemin_csv, mode="r", encoding="utf-8-sig") as f:
+        sep = ";" if ";" in f.readline() else ","
+        f.seek(0)
+        lecteur = csv.reader(f, delimiter=sep)
+        next(lecteur, None)
+        for ligne in lecteur:
+            if len(ligne) >= 4:
+                iso3 = ligne[1].strip().upper()
+                nb = int(ligne[3].strip()) if ligne[3].strip().isdigit() else 0
+                standards = []
+                for i in range(nb):
+                    if len(ligne) > 5 + i * 2:
+                        mm, typ = ligne[4 + i * 2].strip(), ligne[5 + i * 2].strip()
+                        if mm and typ:
+                            standards.append(f"{typ} ({mm} mm)")
+                standards_par_iso3[iso3] = standards
+
+    if "BEL" not in standards_par_iso3:
+        standards_par_iso3["BEL"] = ["Standard gauge (1435 mm)", "Metric / Tramway (1000 mm)"]
+    return standards_par_iso3
+
+
+STANDARDS_AFRIQUE = charger_standards_ferroviaires()
+
+
+# =============================================================================
+# 2. CONVERSION DES PARAMÈTRES WEB -> donnees.json -> main.py
+# =============================================================================
+def _extraire_ecartement_mm(standard_str):
+    m = re.search(r"(\d+(?:\.\d+)?)\s*mm", str(standard_str or ""))
+    return float(m.group(1)) if m else 1435.0
+
+
+def _parse_bool(val, defaut=True):
+    if val is None:
+        return defaut
+    return str(val).strip().lower() in ("1", "true", "on", "yes")
+
+
+def _parse_float(val, defaut):
+    try:
+        if val is None or str(val).strip() == "":
+            return defaut
+        return float(val)
+    except (ValueError, TypeError):
+        return defaut
+
+
+def _parse_liste_json(val):
+    if not val:
+        return []
+    try:
+        data = json.loads(val)
+        return data if isinstance(data, list) else []
+    except Exception:
+        return [x.strip() for x in str(val).split(",") if x.strip()]
+
+
+def _preparer_video_redimensionnee(chemin_src, chemin_dst, res_str):
+    if not res_str or "original" in str(res_str).lower():
+        return str(chemin_src)
+    m = re.search(r"(\d+)\s*x\s*(\d+)", str(res_str))
+    if not m:
+        return str(chemin_src)
+    target_w, target_h = int(m.group(1)), int(m.group(2))
+
+    cap = cv2.VideoCapture(str(chemin_src))
+    if not cap.isOpened():
+        return str(chemin_src)
+    w_orig = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+    h_orig = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
+
+    if (w_orig, h_orig) == (target_w, target_h):
+        cap.release()
+        return str(chemin_src)
+
+    writer = cv2.VideoWriter(
+        str(chemin_dst), cv2.VideoWriter_fourcc(*"mp4v"), fps, (target_w, target_h)
+    )
+    while True:
+        ret, frame = cap.read()
+        if not ret:
+            break
+        writer.write(cv2.resize(frame, (target_w, target_h), interpolation=cv2.INTER_AREA))
+    cap.release()
+    writer.release()
+    return str(chemin_dst)
+
+
+def _construire_profil_gabarit(gabarit_cfg):
+    if not gabarit_cfg:
+        return None
+
+    profil_defaut = np.array([
+        [ 1.25, 0.00], [ 1.65, 0.50], [ 1.65, 3.20], [ 1.15, 4.30],
+        [-1.15, 4.30], [-1.65, 3.20], [-1.65, 0.50], [-1.25, 0.00],
+    ], dtype=float)
+
+    mode = gabarit_cfg.get("mode", "Default")
+    if mode == "Custom dimensions":
+        p = profil_defaut.copy()
+        p[:, 0] *= _parse_float(gabarit_cfg.get("multiplicateur_largeur"), 1.0)
+        p[:, 1] *= _parse_float(gabarit_cfg.get("multiplicateur_hauteur"), 1.0)
+        return p.tolist()
+
+    if mode == "Custom profile" and gabarit_cfg.get("chemin_csv"):
+        df = pd.read_csv(gabarit_cfg["chemin_csv"])
+        cols = df.select_dtypes(include=[np.number]).columns[:2]
+        if len(cols) >= 2:
+            pts = df[cols].dropna().values.astype(float)
+            if len(pts) > 0 and np.all(pts[:, 0] >= -1e-6):
+                gauche = pts[::-1].copy()
+                gauche[:, 0] = -gauche[:, 0]
+                pts = np.vstack([pts, gauche])
+            return pts.tolist()
+    return None
+
+
+def _sauvegarder_donnees_json(nouvelles_valeurs):
+    """Met à jour donnees.json sur disque avant d'appeler main.py."""
+    config = dict(getattr(pipeline_main, "REGLAGES", {}))
+    if FICHIER_DONNEES.is_file():
+        try:
+            config.update(json.loads(FICHIER_DONNEES.read_text(encoding="utf-8")))
+        except Exception as exc:
+            print(f"[WARN] Impossible de lire {FICHIER_DONNEES.name} : {exc}")
+    config.update(nouvelles_valeurs)
+    FICHIER_DONNEES.write_text(json.dumps(config, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+# =============================================================================
+# 3. ROUTES FLASK (UI + RÉSULTATS + PROXY TUILES OSM + FRONTIÈRE PAYS)
+# =============================================================================
+@app.route("/")
+@app.route("/LBIRE2234")
+def page_accueil():
+    return render_template("index.html", standards_json=json.dumps(STANDARDS_AFRIQUE))
+
+
+@app.route("/resultats/<path:subpath>")
+def servir_resultats(subpath):
+    """Sert les rapports HTML, images annotées et graphiques via HTTP (évite le blocage file://)."""
+    base_res = Path(getattr(pipeline_main, "RESULTATS", BASE_DIR / "resultats_main")).resolve()
+    return send_from_directory(str(base_res), subpath)
+
+
+@app.route("/tuiles_osm/<int:z>/<int:x>/<int:y>.png")
+def proxy_tuiles_osm(z, x, y):
+    """Télécharge et met en cache les tuiles OpenStreetMap standard avec un User-Agent conforme."""
+    fichier_cache = DOSSIER_CACHE_TUILES / f"osm_{z}_{x}_{y}.png"
+    if fichier_cache.is_file() and fichier_cache.stat().st_size > 100:
+        return Response(fichier_cache.read_bytes(), mimetype="image/png")
+
+    url = f"https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+    headers = {
+        "User-Agent": "LBIRE2234-RailwayGaugeMonitor/1.0 (Academic Research Project; contact: admin@localhost)",
+        "Accept": "image/png,image/*;q=0.8,*/*;q=0.5",
+        "Referer": "http://127.0.0.1:5000/",
+    }
+    try:
+        req = urllib.request.Request(url, headers=headers)
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            data = resp.read()
+            if data and len(data) > 100:
+                fichier_cache.write_bytes(data)
+                return Response(data, mimetype="image/png")
+    except Exception:
+        pass
+
+    return Response(status=204)
+
+
+@app.route("/frontiere/<iso3>.geojson")
+def frontiere_pays_geojson(iso3):
+    """Télécharge et met en cache le contour GeoJSON (ADM0) du pays sélectionné."""
+    code = re.sub(r"[^A-Z]", "", str(iso3).upper())[:3]
+    if len(code) != 3:
+        return Response(status=400)
+
+    fichier_cache = DOSSIER_CACHE_TUILES / f"frontiere_{code}.geojson"
+    if fichier_cache.is_file() and fichier_cache.stat().st_size > 100:
+        return Response(fichier_cache.read_bytes(), mimetype="application/geo+json")
+
+    headers = {"User-Agent": "LBIRE2234-RailwayGaugeMonitor/1.0"}
+    api_url = f"https://www.geoboundaries.org/api/current/gbOpen/{code}/ADM0/"
+    try:
+        req = urllib.request.Request(api_url, headers=headers)
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            meta = json.loads(resp.read().decode("utf-8"))
+            if isinstance(meta, list) and meta:
+                meta = meta[0]
+            gj_url = meta.get("simplifiedGeometryGeoJSON") or meta.get("gjDownloadURL")
+            if gj_url:
+                req_gj = urllib.request.Request(gj_url, headers=headers)
+                with urllib.request.urlopen(req_gj, timeout=12) as resp_gj:
+                    gj_bytes = resp_gj.read()
+                    if gj_bytes and len(gj_bytes) > 100:
+                        fichier_cache.write_bytes(gj_bytes)
+                        return Response(gj_bytes, mimetype="application/geo+json")
+    except Exception as exc:
+        print(f"[WARN] Frontière {code} indisponible : {exc}")
+
+    return Response(status=204)
+
+
+@app.route("/stocker", methods=["POST"])
+def stocker():
+    video = request.files.get("video")
+    fichier_gps_csv = request.files.get("gps_csv")
+    nom_choisi = request.form.get("nom", "").strip()
+    pays_selectionne = request.form.get("pays")
+    standard_rail = request.form.get("standard_rail")
+    resolution = request.form.get("resolution")
+    mode_detection = request.form.get("detection_mode")
+    mots_detection = _parse_liste_json(request.form.get("detection_mots", "[]"))
+
+    mode_gabarit = request.form.get("gabarit_mode")
+    fichier_gabarit_csv = request.files.get("gabarit_csv")
+    frame_sampling = request.form.get("frame_sampling", "1/1")
+
+    conf_raw = _parse_float(request.form.get("confiance_pct"), 55.0)
+    confiance = 0.55 if conf_raw >= 90 else round(conf_raw / 100.0, 4)
+
+    activer_rails = _parse_bool(request.form.get("activer_detection_rails"), True)
+    rails_yolo = _parse_bool(request.form.get("methode_rails_yolo"), True)
+    rails_deeplab = _parse_bool(request.form.get("methode_rails_deeplab"), True)
+
+    activer_objets = _parse_bool(request.form.get("activer_detection_objets"), True)
+    activer_yoloe = _parse_bool(request.form.get("yoloe"), True)
+
+    activer_segformer = _parse_bool(request.form.get("segformer"), True)
+    masque_vegetation = _parse_bool(request.form.get("masque_vegetation"), True)
+    masque_habitation = _parse_bool(request.form.get("masque_habitation"), True)
+    masque_infrastructure = _parse_bool(request.form.get("masque_infrastructure"), True)
+
+    cartes_profondeur = _parse_bool(request.form.get("cartes_profondeur"), True)
+    utiliser_3d = _parse_bool(request.form.get("utiliser_3d"), True)
+    gabarit_2d_sol = _parse_bool(request.form.get("gabarit_2d_sol"), True)
+    evolution_temporelle = _parse_bool(request.form.get("evolution_temporelle"), True)
+    generer_video = _parse_bool(request.form.get("generer_video"), True)
+
+    options_analyse = {
+        "activer_detection_rails": activer_rails,
+        "methode_rails_yolo": rails_yolo if activer_rails else False,
+        "methode_rails_deeplab": rails_deeplab if activer_rails else False,
+        "activer_detection_objets": activer_objets,
+        "yoloe": activer_yoloe if activer_objets else False,
+        "segformer": activer_segformer,
+        "masque_vegetation": masque_vegetation if activer_segformer else False,
+        "masque_habitation": masque_habitation if activer_segformer else False,
+        "masque_infrastructure": masque_infrastructure if activer_segformer else False,
+        "cartes_profondeur": cartes_profondeur,
+        "utiliser_3d": utiliser_3d,
+        "gabarit_2d_sol": gabarit_2d_sol,
+        "evolution_temporelle": evolution_temporelle,
+        "generer_video": generer_video,
+        "conserver_historique": evolution_temporelle,
+    }
+
+    nouveau_nom = ""
+    if video and video.filename:
+        ext = os.path.splitext(video.filename)[1]
+        if not nom_choisi:
+            nom_choisi = os.path.splitext(video.filename)[0]
+        nouveau_nom = f"{nom_choisi}{ext}"
+        chemin_complet = DOSSIER_STOCKAGE / nouveau_nom
+        video.save(str(chemin_complet))
+
+        chemin_gps_sauve = None
+        if fichier_gps_csv and fichier_gps_csv.filename:
+            chemin_gps_sauve = str((DOSSIER_STOCKAGE / f"{nom_choisi}_gps.csv").resolve())
+            fichier_gps_csv.save(chemin_gps_sauve)
+        elif (BASE_DIR / "donnees_gps_video.csv").is_file():
+            chemin_gps_sauve = str((BASE_DIR / "donnees_gps_video.csv").resolve())
+
+        info_gabarit = {"mode": mode_gabarit}
+        if mode_gabarit == "Custom dimensions":
+            info_gabarit["multiplicateur_largeur"] = _parse_float(request.form.get("gabarit_largeur"), 1.0)
+            info_gabarit["multiplicateur_hauteur"] = _parse_float(request.form.get("gabarit_hauteur"), 1.0)
+        elif mode_gabarit == "Custom profile" and fichier_gabarit_csv and fichier_gabarit_csv.filename:
+            chemin_csv = DOSSIER_STOCKAGE / f"{nom_choisi}_gabarit.csv"
+            fichier_gabarit_csv.save(str(chemin_csv))
+            info_gabarit["chemin_csv"] = str(chemin_csv)
+
+        videos_enregistrees.append({
+            "nom": nouveau_nom,
+            "nom_analyse": nom_choisi,
+            "pays": pays_selectionne,
+            "ecartement_mm": _extraire_ecartement_mm(standard_rail),
+            "resolution": resolution,
+            "chemin": str(chemin_complet),
+            "gps_csv": chemin_gps_sauve,
+            "detection": mode_detection,
+            "mots_cles": mots_detection if mode_detection == "Custom" else [],
+            "gabarit": info_gabarit,
+            "frame_sampling": frame_sampling,
+            "confiance": confiance,
+            "options_analyse": options_analyse,
+        })
+
+    noms_en_attente = [v["nom"] for v in videos_enregistrees]
+    base_res = getattr(pipeline_main, "RESULTATS", BASE_DIR / "resultats_main")
+    dossier_prevu = str(Path(base_res) / f"{nom_choisi or 'run'}_<horodatage>")
+    return jsonify({
+        "statut": f"Video '{nouveau_nom}' added! Output folder: {dossier_prevu}",
+        "dossier_output": dossier_prevu,
+        "videos_en_attente": noms_en_attente,
+    })
+
+
+def _lancer_main_py_worker(liste_videos):
+    with _LOCK_RUN:
+        etat_analyse["en_cours"] = True
+        etat_analyse["dernier_rapport"] = None
+        etat_analyse["dernier_rapport_url"] = None
+        etat_analyse["dossier_output"] = None
+
+        try:
+            base_res = Path(getattr(pipeline_main, "RESULTATS", BASE_DIR / "resultats_main")).resolve()
+
+            for idx, v in enumerate(liste_videos, start=1):
+                etat_analyse["message"] = f"[{idx}/{len(liste_videos)}] Exécution de main.py sur {v['nom']}..."
+                print(f"\n[APP] {etat_analyse['message']}", flush=True)
+
+                nom_clean = unicodedata.normalize("NFKD", v["nom_analyse"])
+                nom_clean = re.sub(r"[^A-Za-z0-9.\-]+", "_", nom_clean.encode("ascii", "ignore").decode()).strip("_") or "analyse"
+
+                video_proc = _preparer_video_redimensionnee(
+                    v["chemin"], DOSSIER_STOCKAGE / f"{nom_clean}_proc.mp4", v.get("resolution")
+                )
+
+                part_div = str(v.get("frame_sampling", "1/1")).split("/")[-1].strip()
+                pas_extraction = max(1, int(part_div)) if part_div.isdigit() else None
+                opts = v.get("options_analyse", {})
+
+                _sauvegarder_donnees_json({
+                    "video": video_proc,
+                    "gps_csv": v.get("gps_csv"),
+                    "nom_analyse": nom_clean,
+                    "pays": v.get("pays"),
+                    "ecartement_mm": v["ecartement_mm"],
+                    "conf": v["confiance"],
+                    "conf_extra": min(0.40, v["confiance"]),
+                    "objets_extra": v["mots_cles"] if (v.get("detection") == "Custom" and v.get("mots_cles")) else None,
+                    "pas_extraction": pas_extraction,
+                    "profil_gabarit": _construire_profil_gabarit(v.get("gabarit")),
+                    **opts,
+                })
+
+                dossier_run = pipeline_main.main()
+                if dossier_run is None:
+                    candidats_dossiers = sorted(base_res.glob(f"{nom_clean}*"), key=lambda p: p.stat().st_mtime, reverse=True)
+                    dossier_run = candidats_dossiers[0] if candidats_dossiers else base_res
+
+                dossier_run = Path(dossier_run).resolve()
+                etat_analyse["dossier_output"] = str(dossier_run)
+
+                for candidat in [
+                    dossier_run / "output" / "trace_interactif_3d.html",
+                    dossier_run / "output_profondeur" / "trace_interactif_3d.html",
+                    dossier_run / "output" / "rapport_unifie.html",
+                ]:
+                    if candidat.exists():
+                        etat_analyse["dernier_rapport"] = str(candidat)
+                        try:
+                            rel_url = candidat.relative_to(base_res).as_posix()
+                            etat_analyse["dernier_rapport_url"] = f"http://127.0.0.1:5000/resultats/{rel_url}"
+                        except ValueError:
+                            etat_analyse["dernier_rapport_url"] = candidat.as_uri()
+                        break
+
+            etat_analyse["message"] = (
+                f"Terminé pour {len(liste_videos)} vidéo(s) ! "
+                f"Dossier output : {etat_analyse['dossier_output']}"
+            )
+            url_cible = etat_analyse["dernier_rapport_url"] or (
+                Path(etat_analyse["dernier_rapport"]).resolve().as_uri() if etat_analyse["dernier_rapport"] else None
+            )
+            if url_cible:
+                try:
+                    webbrowser.open(url_cible)
+                except Exception as exc:
+                    print(f"[WARN] Ouverture navigateur impossible : {exc}")
+
+        except BaseException as e:
+            traceback.print_exc()
+            etat_analyse["message"] = f"Erreur dans main.py : {e}"
+        finally:
+            etat_analyse["en_cours"] = False
+
+
+@app.route("/analyser", methods=["POST"])
+def analyser():
+    if etat_analyse["en_cours"]:
+        return jsonify({"erreur": "Une analyse est déjà en cours."})
+    if not videos_enregistrees:
+        return jsonify({"erreur": "Aucune vidéo dans la liste."})
+
+    lot = list(videos_enregistrees)
+    videos_enregistrees.clear()
+    threading.Thread(target=_lancer_main_py_worker, args=(lot,), daemon=True).start()
+    return jsonify({"statut": f"Lancement de main.py pour {len(lot)} vidéo(s) !"})
+
+
+@app.route("/statut", methods=["GET"])
+def statut():
+    return jsonify(etat_analyse)
+
+
+if __name__ == "__main__":
+    threading.Timer(0.6, lambda: webbrowser.open("http://127.0.0.1:5000/LBIRE2234")).start()
+    app.run(port=5000, debug=False)
