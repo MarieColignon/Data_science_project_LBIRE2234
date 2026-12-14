@@ -111,7 +111,6 @@ def main():
                         help="Format des images : original (le plus élevé, défaut), vga, hd, fhd, 4k, LARGEURxHAUTEUR...")
     parser.add_argument("--ext", type=str, default="jpg", choices=["jpg", "png"],
                         help="Format de fichier des images (png = sans perte mais beaucoup plus lourd)")
-    parser.add_argument("--jpg-quality", type=int, default=95, help="Qualité JPEG (1-100)")
     parser.add_argument("--overwrite", action="store_true",
                         help="Si le dossier de sortie contient déjà des frames : les supprimer (avec leurs labels)")
     args = parser.parse_args()
@@ -180,7 +179,7 @@ def main():
     width = max(4, len(str(n_expected)))
     print(f"Sélection : {mode}")
 
-    imwrite_params = [cv2.IMWRITE_JPEG_QUALITY, args.jpg_quality] if args.ext == "jpg" else []
+    imwrite_params = []
     rows = []
     out_size = None
     idx = saved = 0
