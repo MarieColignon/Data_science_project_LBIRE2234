@@ -594,10 +594,10 @@ print(f'Terminé en {time.time() - t0:.0f} s')
 # qui utilise seulement la couleur verte, avec FILTRE_VEGETATION = 'couleur'.
 #
 # Pour le gabarit, le modèle des rails trouve la voie et le gabarit est calculé avec le code
-# gabarit_bis du GitHub du groupe, repris tel quel : formule du sténopé, profil de 3 m de large et 3,2
-# m de haut, jusqu'à 30 m devant le train. Seule la focale est adaptée à la taille de nos images.
-# Chaque plante reçoit un niveau : rouge si elle entre dans le gabarit, orange si elle est à moins de
-# 1 m, vert sinon.
+# gabarit_bis du GitHub du groupe (formule du sténopé), jusqu'à 30 m devant le train, avec le profil
+# final du pipeline du groupe : 3,3 m de large et 4,3 m de haut. Seule la focale est adaptée à la taille de nos images.
+# Chaque plante reçoit un niveau, avec les zones de risque du pipeline final : rouge dans le gabarit,
+# orange à moins de 1 m, jaune à moins de 2,5 m, vert sinon.
 #
 # Enfin, une alerte n'est donnée que si la végétation est détectée sur au moins trois images de suite.
 # Les images trop sombres (tunnel) et le logo de la chaîne sont ignorés. Le résultat est enregistré
@@ -761,7 +761,7 @@ def meilleure_image_ete(A, i):
             meilleur, score_min = (j, B), score
     return meilleur
 
-# Gabarit : code repris tel quel du GitHub du groupe (fichier gabarit/gabarit_bis, de Nils)
+# Gabarit : code repris du GitHub du groupe (gabarit_bis de Nils), profil remplacé par celui du dossier Pipeline
 # Paramètres de la voie
 ECARTEMENT_RAILS_M = 1.435  # Largeur standard entre les rails (m)
 DISTANCE_MAX_Z = 30.0       # Distance max de détection (m) 
@@ -772,14 +772,11 @@ FOCALE = 1920.0             # Focale estimée en pixels (image 1920x1080)
 CX_REEL = 1105.0            # calibration du centre optique horizontal (si caméra posée pas alignée avec l'axe de la voie)
 CY_REEL = 540.0             # centre optique vertical (idem que horizontal)
 
-# Profil du gabarit UIC 
+# Profil du gabarit : version finale du pipeline du groupe (Pipeline/app.py, profil par défaut)
+# (x, hauteur) en mètres, 3,3 m de large et 4,3 m de haut
 PROFIL_HEXAGONE = np.array([
-    [ 1.5, 0.0],  # Point bas droit
-    [ 1.5, 2.2],  # Point milieu droit 
-    [ 0.8, 3.2],  # Point haut droit 
-    [-0.8, 3.2],  # Point haut gauche 
-    [-1.5, 2.2],  # Point milieu gauche
-    [-1.5, 0.0]   # Point bas gauche
+    [ 1.25, 0.00], [ 1.65, 0.50], [ 1.65, 3.20], [ 1.15, 4.30],
+    [-1.15, 4.30], [-1.65, 3.20], [-1.65, 0.50], [-1.25, 0.00],
 ])
 
 # =============================================================================
@@ -891,7 +888,8 @@ import pandas as pd
 ECARTEMENT_M = ECARTEMENT_RAILS_M
 PROFIL_GABARIT = PROFIL_HEXAGONE
 DISTANCE_MAX_M = DISTANCE_MAX_Z
-MARGE_ORANGE_M = 1.0           # zone orange : végétation à moins de 1 m du gabarit
+MARGE_ORANGE_M = 1.0           # zones de risque du pipeline final (Pipeline du GitHub) :
+MARGE_JAUNE_M = 2.5            # orange = Warning zone (+1,0 m), jaune = Vigilance zone (+2,5 m)
 LARGEUR_MIN = FOCALE * ECARTEMENT_M / DISTANCE_MAX_M   # largeur de la voie (px) à 30 m
 
 def trouver_voie(A):
@@ -918,11 +916,16 @@ def trouver_voie(A):
     ok = largeur > 4
     return yy[ok], np.polyval(pc, yy)[ok], largeur[ok]
 
+# moitié droite du profil, du bas vers le haut, pour lire la demi-largeur à chaque hauteur
+_DROITE = PROFIL_HEXAGONE[PROFIL_HEXAGONE[:, 0] > 0]
+_DROITE = _DROITE[np.argsort(_DROITE[:, 1], kind='stable')]
+HAUTEUR_GABARIT_M = float(_DROITE[:, 1].max())
+
 def demi_largeur(hauteur, marge=0.0):
-    """Demi-largeur du gabarit (m) à une hauteur donnée, profil hexagonal de gabarit_bis (+ marge pour la zone orange)."""
+    """Demi-largeur du gabarit (m) à une hauteur donnée, profil final du pipeline (+ marge pour les zones orange et jaune)."""
     h = np.asarray(hauteur, np.float32)
-    dl = np.where(h <= 2.2, 1.5, 1.5 - (h - 2.2) * 0.7)          # 1,5 m jusqu'à 2,2 m, puis 0,8 m à 3,2 m
-    dl = np.where((h < 0) | (h > 3.2 + marge), -1, dl + marge)
+    dl = np.interp(np.clip(h, 0, HAUTEUR_GABARIT_M), _DROITE[:, 1], _DROITE[:, 0])
+    dl = np.where((h < 0) | (h > HAUTEUR_GABARIT_M + marge), -1, dl + marge)
     return dl
 
 UTILISER_PROFONDEUR = True    # False pour revenir à la version sans profondeur
@@ -971,7 +974,8 @@ def profondeur_metres(im, voie):
 MESURES = {}   # mesures en mètres de la dernière image (pour l'Excel)
 
 def niveaux_vegetation(final, voie, profondeur=None):
-    """Pour chaque pixel de végétation : 2 = dans le gabarit, 1 = à moins de 1 m, 0 = plus loin.
+    """Pour chaque pixel de végétation : 3 = dans le gabarit, 2 = zone orange (moins de 1 m),
+    1 = zone jaune (moins de 2,5 m), 0 = plus loin.
     Chaque colonne d'une tache est posée au sol à son point le plus bas : ce point donne la distance
     (largeur de la voie à cette ligne), puis on calcule la position latérale et la hauteur en mètres."""
     niv = np.zeros((H, W), np.uint8)
@@ -993,11 +997,12 @@ def niveaux_vegetation(final, voie, profondeur=None):
     connu = (yb >= yy.min()) & (largeur_base >= LARGEUR_MIN)      # plus loin que 30 m ou que la voie détectée : non jugé
     rouge = connu & (X <= demi_largeur(Z))
     orange = connu & ~rouge & (X <= demi_largeur(Z, MARGE_ORANGE_M))
+    jaune = connu & ~rouge & ~orange & (X <= demi_largeur(Z, MARGE_JAUNE_M))
     if profondeur is not None:
         # Profondeur de Salma : pour chaque tache, distance réelle de ses pixels proches du gabarit
         # (30e percentile, comme Salma), comparée à la distance du sol de la voie sous la tache.
         # Si la tache est beaucoup plus loin, c'est un arbre derrière : on ne la compte pas dans le gabarit.
-        proche = rouge | orange
+        proche = rouge | orange | jaune
         retirees = []
         for k in np.unique(ids[proche]):
             sel = proche & (ids == k)
@@ -1008,6 +1013,7 @@ def niveaux_vegetation(final, voie, profondeur=None):
                 retirees.append(k)
                 rouge[ids == k] = False
                 orange[ids == k] = False
+                jaune[ids == k] = False
     # Mesures pour l'Excel. Écart au gabarit de chaque pixel jugé : la plus petite marge m telle que
     # le pixel soit dans le gabarit élargi de m (même règle que la zone orange, qui correspond à m = 1 m).
     juge = connu & (Z >= 0)
@@ -1016,14 +1022,15 @@ def niveaux_vegetation(final, voie, profondeur=None):
             juge &= ids != k
     MESURES.clear()
     if juge.sum() >= TAILLE_MIN:
-        dl0 = np.where(Z <= 2.2, 1.5, 1.5 - (Z - 2.2) * 0.7)
-        ecart = np.maximum(0, np.maximum(X - dl0, Z - 3.2))[juge]
+        dl0 = demi_largeur(np.clip(Z, 0, HAUTEUR_GABARIT_M))
+        ecart = np.maximum(0, np.maximum(X - dl0, Z - HAUTEUR_GABARIT_M))[juge]
         ordre = np.argsort(ecart)[:TAILLE_MIN]                 # les TAILLE_MIN pixels les plus proches du gabarit
         MESURES['ecart_m'] = float(ecart[ordre[-1]])
         MESURES['distance_m'] = float(np.median((FOCALE * ECARTEMENT_M / largeur_base)[juge][ordre]))
         MESURES['hauteur_m'] = float(Z[juge].max())
-    niv[ys[orange], xs[orange]] = 1
-    niv[ys[rouge], xs[rouge]] = 2
+    niv[ys[jaune], xs[jaune]] = 1
+    niv[ys[orange], xs[orange]] = 2
+    niv[ys[rouge], xs[rouge]] = 3
     return niv
 
 def dessiner_gabarit(im, voie):
@@ -1088,8 +1095,9 @@ for nom in noms:
     niveau, pct_rouge, pct_orange = 'voie non trouvée', None, None
     if r['voie'] is not None:
         nv = r['niveaux']
-        pct_rouge = round(100 * (nv == 2).mean(), 2); pct_orange = round(100 * (nv == 1).mean(), 2)
-        niveau = 'rouge' if (nv == 2).sum() >= TAILLE_MIN else 'orange' if (nv == 1).sum() >= TAILLE_MIN else 'vert'
+        pct_rouge = round(100 * (nv == 3).mean(), 2); pct_orange = round(100 * (nv == 2).mean(), 2)
+        niveau = ('rouge' if (nv == 3).sum() >= TAILLE_MIN else 'orange' if (nv >= 2).sum() >= TAILLE_MIN
+                  else 'jaune' if (nv >= 1).sum() >= TAILLE_MIN else 'vert')
         cv2.imwrite(os.path.join(SORTIE, 'niveaux_' + n + '.png'), nv)
         np.save(os.path.join(SORTIE, 'voie_' + n + '.npy'), np.stack(r['voie']))
     resultats.append(dict(image=n, image_ete=f'{j:05d}', pourcentage_brut=round(100 * r['brut'].mean(), 2),
@@ -1117,7 +1125,7 @@ for r, a in zip(resultats, tableau.alerte):
 
 # Tableau Excel simple : une ligne par endroit
 noms_niveaux = {'rouge': 'Rouge : dans le gabarit', 'orange': 'Orange : à moins de 1 m du gabarit',
-                'vert': 'Vert : hors gabarit'}
+                'jaune': 'Jaune : à moins de 2,5 m du gabarit', 'vert': 'Vert : hors gabarit'}
 excel = pd.DataFrame({
     'Image': tableau.image,
     'Évolution détectée': np.where(tableau.alerte, 'Oui', 'Non'),
@@ -1144,10 +1152,18 @@ print('Niveaux par rapport au gabarit (images avec alerte) :', ok[ok.alerte].niv
 
 # Le code suivant fabrique la vidéo. À gauche l'image avant, à droite l'image après avec le gabarit en
 # rouge et la végétation qui a poussé : en rouge dans le gabarit, en orange à moins de 1 m, en jaune
-# plus loin. Un bandeau indique le niveau quand une alerte est donnée. IMAGES_PAR_SECONDE règle la
+# à moins de 2,5 m, en vert plus loin. Un bandeau indique le niveau quand une alerte est donnée. IMAGES_PAR_SECONDE règle la
 # vitesse : pour Nordland, 1 correspond à la vitesse réelle du trajet.
 
 IMAGES_PAR_SECONDE = 2   # vitesse de la vidéo : 2 images par seconde
+
+def ecrire_titre(im, texte, taille):
+    """Écrit le texte en haut de l'image sur une bande noire transparente, pour qu'il reste lisible quand le ciel est blanc."""
+    (l, h), _ = cv2.getTextSize(texte, cv2.FONT_HERSHEY_SIMPLEX, taille, 2)
+    haut = im[0:h + 25, 0:l + 30]
+    haut[:] = (0.35 * haut).astype(np.uint8)
+    cv2.putText(im, texte, (15, h + 12), cv2.FONT_HERSHEY_SIMPLEX, taille, (255, 255, 255), 2, cv2.LINE_AA)
+
 VIDEO = FICHIER_VIDEO
 ecrivain = cv2.VideoWriter(VIDEO, cv2.VideoWriter_fourcc(*'mp4v'), IMAGES_PAR_SECONDE, (2 * W, H))
 for r in resultats:
@@ -1161,8 +1177,9 @@ for r in resultats:
         M = cv2.imread(os.path.join(SORTIE, 'final_' + n + '.png'), 0) > 0
         chemin_n = os.path.join(SORTIE, 'niveaux_' + n + '.png')
         NV = cv2.imread(chemin_n, 0) if os.path.exists(chemin_n) else np.zeros((H, W), np.uint8)
-        # végétation : rouge dans le gabarit, orange à moins de 1 m, jaune plus loin
-        for zone, couleur in ((M & (NV == 0), (0, 220, 255)), (M & (NV == 1), (0, 140, 255)), (M & (NV == 2), (0, 0, 255))):
+        # végétation : rouge dans le gabarit, orange à moins de 1 m, jaune à moins de 2,5 m, vert plus loin
+        for zone, couleur in ((M & (NV == 0), (0, 200, 0)), (M & (NV == 1), (0, 220, 255)),
+                              (M & (NV == 2), (0, 140, 255)), (M & (NV == 3), (0, 0, 255))):
             B[zone] = (0.45 * B[zone] + 0.55 * np.array(couleur)).astype(np.uint8)
         cnts, _ = cv2.findContours(M.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         cv2.drawContours(B, cnts, -1, (255, 255, 255), 2)
@@ -1171,15 +1188,17 @@ for r in resultats:
             voie = tuple(np.load(chemin_v))
             dessiner_gabarit(A, voie); dessiner_gabarit(B, voie)
         texte = f"apres - vegetation qui a pousse : {r['pourcentage_zone']:.1f} % de l'image"
-    cv2.putText(A, f'avant - image {n}', (15, 35), cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 255, 255), 2)
-    cv2.putText(B, texte, (15, 35), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2)
+    ecrire_titre(A, f'avant - image {n}', 0.9)
+    ecrire_titre(B, texte, 0.8)
     if r['alerte']:
         niv = r.get('niveau')
         message, fond = {'rouge': ('ALERTE : vegetation dans le gabarit', (0, 0, 200)),
-                         'orange': ('ATTENTION : vegetation a moins de 1 m du gabarit', (0, 120, 230))}.get(
+                         'orange': ('ATTENTION : vegetation a moins de 1 m du gabarit', (0, 120, 230)),
+                         'jaune': ('VIGILANCE : vegetation a moins de 2,5 m du gabarit', (0, 170, 200))}.get(
                           niv, ('Vegetation qui a pousse (hors gabarit)', (0, 150, 0)))
         cv2.rectangle(B, (0, H - 60), (W, H), fond, -1)
-        cv2.putText(B, message, (15, H - 18), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (255, 255, 255), 2)
+        couleur_texte = (0, 0, 0) if niv == 'jaune' else (255, 255, 255)   # texte noir sur le bandeau jaune
+        cv2.putText(B, message, (15, H - 18), cv2.FONT_HERSHEY_SIMPLEX, 0.9, couleur_texte, 2, cv2.LINE_AA)
     ecrivain.write(np.hstack([A, B]))
 ecrivain.release()
 print('Vidéo enregistrée :', VIDEO)
