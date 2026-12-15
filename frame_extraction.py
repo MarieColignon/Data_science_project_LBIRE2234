@@ -107,8 +107,6 @@ def main():
                         help="Chemin complet du dossier de sortie (remplace datasets/<--out> ; utilisé par main.py)")
     parser.add_argument("--step", type=int, default=6,
                         help="Garde 1 frame sur STEP (6 = on divise le nombre de frames par 6)")
-    parser.add_argument("--frames", type=int, default=None,
-                        help="Alternative à --step : nombre total de frames voulu, réparties sur toute la vidéo")
     parser.add_argument("--size", type=str, default="original",
                         help="Format des images : original (le plus élevé, défaut), vga, hd, fhd, 4k, LARGEURxHAUTEUR...")
     parser.add_argument("--ext", type=str, default="jpg", choices=["jpg", "png"],
@@ -162,21 +160,10 @@ def main():
 
     print(f"Frames dans la vidéo : {total if total > 0 else 'inconnu'} | {fps:.2f} fps | format natif : {w0}x{h0}")
 
-    # --- Choix des frames à garder ---
-    if args.frames is not None:
-        if total <= 0:
-            raise RuntimeError("Nombre de frames de la vidéo inconnu : utilise --step au lieu de --frames.")
-        
-        n = max(1, min(args.frames, total))
-        wanted = set(int(i) for i in np.unique(np.linspace(0, total - 1, n).round().astype(int)))
-        last = max(wanted)
-        n_expected = len(wanted)
-        mode = f"{len(wanted)} frames réparties uniformément"
-    else:
-        wanted = None
-        last = total - 1 if total > 0 else None
-        n_expected = math.ceil(total / args.step) if total > 0 else 10 ** 4
-        mode = f"1 frame sur {args.step}"
+      # --- Choix des frames à garder ---
+    last = total - 1 if total > 0 else None
+    n_expected = math.ceil(total / args.step) if total > 0 else 10 ** 4
+    mode = f"1 frame sur {args.step}"
     
     width = max(4, len(str(n_expected)))
     print(f"Sélection : {mode}")
@@ -187,7 +174,7 @@ def main():
     idx = saved = 0
     
     while last is None or idx <= last:
-        keep = (idx in wanted) if wanted is not None else (idx % args.step == 0)
+        keep = (idx % args.step == 0)
         if keep:
             ok, frame = cap.read()
         else:
@@ -237,7 +224,7 @@ def main():
         "frames_video": total,
         "fps": fps,
         "mode": mode,
-        "step": args.step if args.frames is None else None,
+        "step": args.step,
         "resolution_native": [w0, h0],
         "resolution_images": list(out_size),
         "format_images": args.ext,
