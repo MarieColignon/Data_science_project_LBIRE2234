@@ -20,13 +20,15 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import cv2
-import numpy as np
 import pandas as pd
 
 sys.dont_write_bytecode = True
 DEPOT = Path(__file__).resolve().parent
 if str(DEPOT) not in sys.path:
     sys.path.insert(0, str(DEPOT))
+
+import config
+from utils import chemin_gps_valide, lire_image
 
 FICHIER_DONNEES = DEPOT / "donnees.json"
 
@@ -83,11 +85,7 @@ REGLAGES = {
 }
 
 RESULTATS = DEPOT / "resultats_main"
-ATTENDU_APP = [
-    "traiter_donnees", "exporter_png_rectiligne", "exporter_dashboard_interactif",
-    "construire_zones_risque", "VITESSE_KMH", "VITESSE_MS", "PK_DEPART_KM",
-    "ECARTEMENT_RAILS_M", "PROFIL_HEXAGONE", "ZONES_GABARIT_INVISIBLES",
-]
+ATTENDU_APP = ["traiter_donnees", "exporter_png_rectiligne"]
 
 
 def charger_donnees_config():
@@ -127,11 +125,6 @@ def exiger(module, noms):
         raise SystemExit(f"{Path(module.__file__).name} ne contient pas : {', '.join(manquants)}")
 
 
-def regler(module, nom, valeur):
-    exiger(module, [nom])
-    setattr(module, nom, valeur)
-
-
 def regler_si_existe(module, nom, valeur):
     if hasattr(module, nom):
         setattr(module, nom, valeur)
@@ -159,21 +152,6 @@ def chemin_depot(chemin):
     return p if p.is_absolute() else DEPOT / p
 
 
-def resoudre_fichier_gps_depot():
-    """Cherche le CSV GPS en priorité dans le dossier de base (DEPOT) avant chdir."""
-    if REGLAGES.get("gps_csv"):
-        cand = chemin_depot(REGLAGES["gps_csv"])
-        if cand.is_file():
-            return cand.resolve()
-
-    for nom_gps in ("donnees_gps_video.csv", "donnees_video_180_secondes.csv"):
-        for dossier_cand in (DEPOT, DEPOT / "data", DEPOT / "input", DEPOT / "video"):
-            p_cand = dossier_cand / nom_gps
-            if p_cand.is_file():
-                return p_cand.resolve()
-    return None
-
-
 def extraire_images(video, nom_dataset, max_images):
     cap = cv2.VideoCapture(str(video))
     fps = cap.get(cv2.CAP_PROP_FPS)
@@ -184,7 +162,7 @@ def extraire_images(video, nom_dataset, max_images):
     pas = REGLAGES["pas_extraction"] if REGLAGES["pas_extraction"] else max(1, round(fps))
 
     lancer_script(
-        DEPOT / "extract_format.py",
+        DEPOT / "frame_extraction.py",
         ["--video", video, "--out", nom_dataset, "--step", pas, "--overwrite"],
         DEPOT,
     )
@@ -218,7 +196,7 @@ def detecter_objets(nom_dataset):
     ]:
         if REGLAGES[cle] is not None:
             arguments += [option, REGLAGES[cle]]
-    lancer_script(DEPOT / "object_label.py", arguments, DEPOT)
+    lancer_script(DEPOT / "object_detection.py", arguments, DEPOT)
 
 
 def segmenter_scene(segformer, images, dossier_seg):
@@ -305,20 +283,20 @@ def generer_listing_outputs(dossier_run, dossier_inter, temps_etapes, segformer_
     video_actif = bool(REGLAGES.get("generer_video", True))
 
     sections = [
-        ("1. Extraction vidéo (extract_format.py)", dossier_inter / "01_extraction_video", [
+        ("1. Extraction vidéo (frame_extraction.py)", dossier_inter / "01_extraction_video", [
             "images/*.jpg", "frames_info.csv", "extraction.json"
         ]),
     ]
     if REGLAGES.get("activer_detection_rails", True) or REGLAGES.get("rails_csv"):
         sections.append((
-            "1b. Détection & fusion des rails (fusion_rails.py)", dossier_inter / "02_rails", [
+            "1b. Détection & fusion des rails (rails_fusion.py)", dossier_inter / "02_rails", [
                 "rails_1_yolo.csv", "rails_2_deeplab.csv", "trajectoire_rails_auto.csv",
                 "comparaison_yolo_vs_deeplab.png", "rendus_rails/rails_*.jpg",
             ]
         ))
     if REGLAGES.get("activer_detection_objets", True):
         sections.append((
-            "2. Détection objets (object_label.py)", dossier_inter / "03_detections_objets", [
+            "2. Détection objets (object_detection.py)", dossier_inter / "03_detections_objets", [
                 "labels/*.txt", "labels_conf/*.txt", "classes.txt", "detection_params.json"
             ]
         ))
@@ -352,23 +330,23 @@ def generer_listing_outputs(dossier_run, dossier_inter, temps_etapes, segformer_
                 ]
             ))
         sections.extend([
-            ("4b. Analyse 3D + Gabarit 2D sol (app_profondeur.py)", dossier_inter / "06_gabarit_2d_et_3d", motifs_4b),
-            ("4c. Cartographie SIG avant HTML (recalage_osm.py + export_sig_3D.py)", dossier_run / "output", [
+            ("4b. Analyse 3D + Gabarit 2D sol (analysis_3d.py)", dossier_inter / "06_gabarit_2d_et_3d", motifs_4b),
+            ("4c. Cartographie SIG avant HTML (osm_alignment.py + shapefile_export.py)", dossier_run / "output", [
                 "trajet_recale_osm.shp",
                 "shapefiles/*.shp",
                 "shapefiles_train_et_intrusions_3d.zip",
             ]),
-            ("4d. Dashboard HTML 3D + Carte Leaflet (rapport_html_3D.py)", dossier_run / "output", ["trace_interactif_3d.html"]),
+            ("4d. Dashboard HTML 3D + Carte Leaflet (report_3d.py)", dossier_run / "output", ["trace_interactif_3d.html"]),
         ])
         if REGLAGES.get("evolution_temporelle", True):
             sections.append((
-                "4e. Graphe rapprochement/éloignement (graphe_evolution_objet.py)", dossier_run / "output", [
+                "4e. Graphe rapprochement/éloignement (evolution_graph.py)", dossier_run / "output", [
                     "evolution_objets_3d.html", "bilan_rapprochement_objets.csv"
                 ]
             ))
     else:
         sections.append((
-            "4. Analyse 2D (app_corrige.py + rapport_html.py + export_sig.py)", dossier_run, [
+            "4. Analyse 2D (analysis_2d.py + report_2d.py + straight_track_plot.py)", dossier_run, [
                 "sorties_analyse/resultat_*.jpg", "output/rapport_unifie.html", "output/shapefiles_train_et_intrusions.zip"
             ],
         ))
@@ -414,7 +392,7 @@ def main():
     parser = argparse.ArgumentParser(description="Pipeline complet depuis une vidéo vierge.")
     parser.add_argument("--video", help="Chemin de la vidéo source")
     parser.add_argument("--rails", help="Chemin optionnel d'un CSV de rails pré-calculé")
-    parser.add_argument("--gps", help="Chemin optionnel du CSV GPS (donnees_gps_video.csv)")
+    parser.add_argument("--gps", help="Chemin optionnel du CSV GPS de la vidéo (sans lui : pas de carte ni de shapefiles)")
     parser.add_argument("--pays", help="Code ISO3 du pays (ex: NGA, ZAF, MAR, KEN, COD)")
     parser.add_argument("--modele-rails", help="Chemin vers les poids YOLO de segmentation des rails (best.pt)")
     parser.add_argument("--deeplab-rails", help="Chemin vers les poids DeepLabV3+ des rails (rails_ego_tsv.pt)")
@@ -427,6 +405,8 @@ def main():
 
     if a.video:
         REGLAGES["video"] = a.video
+        # Le GPS éventuellement présent dans donnees.json appartient à la vidéo précédente
+        REGLAGES["gps_csv"] = None
     if a.rails:
         REGLAGES["rails_csv"] = a.rails
     if a.gps:
@@ -461,27 +441,31 @@ def main():
         else:
             raise SystemExit(f"Vidéo introuvable : {video}")
 
-    script_analyse = DEPOT / ("app_profondeur.py" if REGLAGES["utiliser_3d"] else "app_corrige.py")
-    requis = [DEPOT / "extract_format.py", script_analyse]
+    script_analyse = DEPOT / ("analysis_3d.py" if REGLAGES["utiliser_3d"] else "analysis_2d.py")
+    requis = [DEPOT / "frame_extraction.py", script_analyse]
     if REGLAGES.get("activer_detection_objets", True):
-        requis.append(DEPOT / "object_label.py")
+        requis.append(DEPOT / "object_detection.py")
     if not REGLAGES["rails_csv"] and REGLAGES.get("activer_detection_rails", True):
-        requis.append(DEPOT / "fusion_rails.py")
+        requis.append(DEPOT / "rails_fusion.py")
         if REGLAGES.get("methode_rails_yolo", True):
-            requis.append(DEPOT / "rail_detector.py")
+            requis.append(DEPOT / "rails_yolo.py")
             requis.append(chemin_depot(REGLAGES["modele_rails"]))
 
     for req in requis:
         if not req.exists():
             raise SystemExit(f"Fichier ou modèle manquant : {req}")
 
-    # Résolution du CSV GPS dans le dossier de base AVANT chdir dans dossier_run
-    gps_resolu = resoudre_fichier_gps_depot()
+    # CSV GPS : uniquement celui fourni avec la vidéo (résolu AVANT chdir dans dossier_run)
+    gps_fourni = REGLAGES.get("gps_csv")
+    gps_resolu = chemin_gps_valide(chemin_depot(gps_fourni)) if gps_fourni else None
     if gps_resolu:
-        REGLAGES["gps_csv"] = str(gps_resolu)
-        print(f"  [GPS] Fichier GPS trouvé dans le dossier de base : {gps_resolu}")
+        REGLAGES["gps_csv"] = gps_resolu
+        print(f"  [GPS] Fichier GPS de la vidéo : {gps_resolu}")
+    elif gps_fourni:
+        REGLAGES["gps_csv"] = None
+        print(f"  [GPS] ATTENTION : fichier GPS introuvable ({gps_fourni}) : analyse sans géolocalisation.")
     else:
-        print("  [GPS] Aucun fichier donnees_gps_video.csv trouvé dans le dossier de base.")
+        print("  [GPS] Aucun fichier GPS fourni : analyse sans géolocalisation (pas de carte ni de shapefiles).")
 
     nom_base = unicodedata.normalize("NFKD", REGLAGES["nom_analyse"] or video.stem)
     nom_base = re.sub(r"[^A-Za-z0-9.\-]+", "_", nom_base.encode("ascii", "ignore").decode()).strip("_")
@@ -505,31 +489,28 @@ def main():
 
     with dans_dossier(dossier_run):
         app = charger_script(script_analyse, "depot_app")
-    exiger(app, ATTENDU_APP)
+    exiger(app, ATTENDU_APP if REGLAGES["utiliser_3d"] else ATTENDU_APP + ["exporter_dashboard_interactif"])
 
-    if REGLAGES["ecartement_mm"] is not None:
-        regler(app, "ECARTEMENT_RAILS_M", float(REGLAGES["ecartement_mm"]) / 1000.0)
-    if REGLAGES["vitesse_kmh"] is not None:
-        regler(app, "VITESSE_KMH", float(REGLAGES["vitesse_kmh"]))
-        regler(app, "VITESSE_MS", float(REGLAGES["vitesse_kmh"]) / 3.6)
-    if REGLAGES["pk_depart_km"] is not None:
-        regler(app, "PK_DEPART_KM", float(REGLAGES["pk_depart_km"]))
-    if REGLAGES["profil_gabarit"] is not None:
-        profil_np = np.array(REGLAGES["profil_gabarit"], dtype=float)
-        regler(app, "PROFIL_HEXAGONE", profil_np)
-        regler(app, "ZONES_GABARIT_INVISIBLES", app.construire_zones_risque(profil_np))
+    # Réglages communs lus par tous les modules (analyse 2D/3D, géométrie 3D...) via config
+    config.appliquer_reglages(
+        ecartement_m=float(REGLAGES["ecartement_mm"]) / 1000.0 if REGLAGES["ecartement_mm"] is not None else None,
+        vitesse_kmh=REGLAGES["vitesse_kmh"],
+        pk_depart_km=REGLAGES["pk_depart_km"],
+        profil_gabarit=REGLAGES["profil_gabarit"],
+    )
 
     regler_si_existe(app, "PAYS_ISO3", REGLAGES.get("pays"))
     if gps_resolu:
         regler_si_existe(app, "CHEMIN_GPS_CSV", str(gps_resolu))
     regler_si_existe(app, "CARTES_PROFONDEUR", bool(REGLAGES.get("cartes_profondeur", True)))
+    regler_si_existe(app, "SEGFORMER", bool(REGLAGES.get("segformer", True)))
     regler_si_existe(app, "GABARIT_2D_SOL", bool(REGLAGES.get("gabarit_2d_sol", True)))
     regler_si_existe(app, "MASQUE_VEGETATION", bool(REGLAGES.get("masque_vegetation", True)))
     regler_si_existe(app, "MASQUE_HABITATION", bool(REGLAGES.get("masque_habitation", True)))
     regler_si_existe(app, "MASQUE_INFRASTRUCTURE", bool(REGLAGES.get("masque_infrastructure", True)))
     regler_si_existe(app, "EVOLUTION_TEMPORELLE", bool(REGLAGES.get("evolution_temporelle", True)))
 
-    etape(1, "Extraction des images depuis la vidéo (extract_format.py)")
+    etape(1, "Extraction des images depuis la vidéo (frame_extraction.py)")
     t0 = time.perf_counter()
     nom_dataset = f"main_{nom_run}"
     dossier_dataset, images = extraire_images(video, nom_dataset, REGLAGES["max_images"])
@@ -545,8 +526,8 @@ def main():
         csv_rails = dossier_run / "output_profondeur" / "trajectoire_rails_auto.csv"
         print("\n[INFO] Détection des rails désactivée (case décochée).")
     else:
-        etape("1b", "Détection & fusion sémantique des rails (fusion_rails.py)")
-        fusion_mod = charger_script(DEPOT / "fusion_rails.py", "depot_fusion_rails")
+        etape("1b", "Détection & fusion sémantique des rails (rails_fusion.py)")
+        fusion_mod = charger_script(DEPOT / "rails_fusion.py", "depot_fusion_rails")
         csv_rails = dossier_run / "output_profondeur" / "trajectoire_rails_auto.csv"
         dossier_rendus_rails = dossier_run / "output_profondeur" / "rendus_rails"
 
@@ -577,7 +558,7 @@ def main():
     print(f"  [TEMPS] Étape 1b terminée en {dt:.2f} s")
 
     if REGLAGES.get("activer_detection_objets", True):
-        etape(2, "Détection des objets (object_label.py)")
+        etape(2, "Détection des objets (object_detection.py)")
         t0 = time.perf_counter()
         detecter_objets(nom_dataset)
         dt = time.perf_counter() - t0
@@ -655,13 +636,13 @@ def main():
         dossier_img_annot = dossier_run / ("sorties_analyse_profondeur" if REGLAGES["utiliser_3d"] else "sorties_analyse")
         imgs_rendu = sorted(dossier_img_annot.glob("*.jpg"))
         if imgs_rendu:
-            prem = cv2.imdecode(np.fromfile(str(imgs_rendu[0]), dtype=np.uint8), cv2.IMREAD_COLOR)
+            prem = lire_image(imgs_rendu[0])
             h, w = prem.shape[:2]
             video_out = dossier_run / "output" / "video_analyse_3d.mp4"
             video_out.parent.mkdir(parents=True, exist_ok=True)
             writer = cv2.VideoWriter(str(video_out), cv2.VideoWriter_fourcc(*"mp4v"), REGLAGES["fps_video"], (w, h))
             for p in imgs_rendu:
-                im = cv2.imdecode(np.fromfile(str(p), dtype=np.uint8), cv2.IMREAD_COLOR)
+                im = lire_image(p)
                 if im is not None:
                     if im.shape[:2] != (h, w):
                         im = cv2.resize(im, (w, h))

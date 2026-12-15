@@ -1,0 +1,37 @@
+# Dépendances du pipeline
+#
+# Installation dans un environnement dédié :
+#   conda create -n lbire python=3.12 -c conda-forge --override-channels -y
+#   conda activate lbire
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu134   # GPU NVIDIA (sinon : pip install torch torchvision)
+#   pip install -r requirements.txt
+#
+# Tout installer avec pip
+
+# Calcul et données
+numpy
+pandas
+scipy
+
+# Image, vidéo et graphiques
+opencv-python
+pillow
+matplotlib
+plotly
+
+# Deep learning (torch / torchvision : voir la commande ci-dessus)
+torch
+torchvision
+ultralytics          # YOLO26, YOLOE (rails, objets, segmentation d'instances)
+clip @ git+https://github.com/ultralytics/CLIP.git   # requis par YOLOE (mots-clés) ; nécessite git
+transformers         # SegFormer-B5, Depth Anything V2
+segmentation-models-pytorch   # DeepLabV3+ des rails
+
+# SIG et cartographie
+geopandas
+shapely
+pyshp                # module "shapefile"
+requests             # API Overpass (OpenStreetMap)
+
+# Interface web
+flask

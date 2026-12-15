@@ -15,6 +15,7 @@ import numpy as np
 import pandas as pd
 from flask import Flask, Response, jsonify, render_template, request, send_from_directory
 
+import config
 import main as pipeline_main
 
 app = Flask(__name__)
@@ -143,14 +144,9 @@ def _construire_profil_gabarit(gabarit_cfg):
     if not gabarit_cfg:
         return None
 
-    profil_defaut = np.array([
-        [ 1.25, 0.00], [ 1.65, 0.50], [ 1.65, 3.20], [ 1.15, 4.30],
-        [-1.15, 4.30], [-1.65, 3.20], [-1.65, 0.50], [-1.25, 0.00],
-    ], dtype=float)
-
     mode = gabarit_cfg.get("mode", "Default")
     if mode == "Custom dimensions":
-        p = profil_defaut.copy()
+        p = config.PROFIL_GABARIT_DEFAUT.astype(float).copy()
         p[:, 0] *= _parse_float(gabarit_cfg.get("multiplicateur_largeur"), 1.0)
         p[:, 1] *= _parse_float(gabarit_cfg.get("multiplicateur_hauteur"), 1.0)
         return p.tolist()
@@ -322,8 +318,6 @@ def stocker():
         if fichier_gps_csv and fichier_gps_csv.filename:
             chemin_gps_sauve = str((DOSSIER_STOCKAGE / f"{nom_choisi}_gps.csv").resolve())
             fichier_gps_csv.save(chemin_gps_sauve)
-        elif (BASE_DIR / "donnees_gps_video.csv").is_file():
-            chemin_gps_sauve = str((BASE_DIR / "donnees_gps_video.csv").resolve())
 
         info_gabarit = {"mode": mode_gabarit}
         if mode_gabarit == "Custom dimensions":

@@ -2,7 +2,7 @@
 """
 MODULE 3 - SUIVI DYNAMIQUE DES OBJETS (Optical Flow Lucas-Kanade)
 =================================================================
-Module autonome et réutilisable depuis `app_corrige.py` ou tout autre script externe.
+Module autonome et réutilisable depuis `analysis_2d.py` ou tout autre script externe.
 Supporte :
   - L'initialisation depuis des détections standard [{"label", "score", "bbox"}, ...]
   - L'initialisation directe depuis des labels YOLO (.txt) normalisés (xc, yc, bw, bh)
@@ -126,7 +126,7 @@ class DynamicObjectTracker:
         class_names: dict = None,
         keep_ids: bool = False,
     ):
-        """Pont direct pour `app_corrige.py` : charge un fichier d'annotations YOLO (.txt)
+        """Pont direct pour `analysis_2d.py` : charge un fichier d'annotations YOLO (.txt)
         au format `cls_id xc yc bw bh [score]` et initialise les pistes."""
         if gray.ndim == 3:
             gray = cv2.cvtColor(gray, cv2.COLOR_BGR2GRAY)

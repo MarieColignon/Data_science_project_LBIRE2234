@@ -96,7 +96,7 @@ function chargerCsvGabarit(file) {
     gabaritDropZone.innerHTML = `<strong>${file.name}</strong>`;
 }
 
-// génération zone pays et standars ferroviaire
+// génération zone pays et standards ferroviaire
 
 const donneesPays = {
     "Africa": [

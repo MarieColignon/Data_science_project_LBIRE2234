@@ -1,0 +1,25 @@
+# --- Entrées déposées via l'interface ---
+videos_stockees/
+
+# --- Fichiers intermédiaires et résultats du pipeline ---
+datasets/
+resultats_main/
+output/
+output_profondeur/
+sorties_analyse/
+sorties_analyse_profondeur/
+
+# --- Caches ---
+tuiles_cache/
+__pycache__/
+*.pyc
+
+# --- Poids téléchargés automatiquement par Ultralytics au premier lancement ---
+yolo26m.pt
+yoloe-*.pt
+mobileclip*.ts
+
+# --- Configuration locale ---
+# donnees.json est réécrit par app.py à chaque analyse (chemins propres à chaque PC)
+donnees.json
+.vscode/
