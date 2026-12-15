@@ -29,12 +29,14 @@ DOSSIER_CACHE_TUILES.mkdir(parents=True, exist_ok=True)
 
 _LOCK_RUN = threading.Lock()
 videos_enregistrees = []
+dossier_sortie_choisi = str(getattr(pipeline_main, "RESULTATS", BASE_DIR / "resultats_main").resolve())
+
 etat_analyse = {
     "en_cours": False,
     "message": "En attente",
     "dernier_rapport": None,
     "dernier_rapport_url": None,
-    "dossier_output": None,
+    "dossier_output": dossier_sortie_choisi,
 }
 
 
@@ -148,18 +150,23 @@ def _construire_profil_gabarit(gabarit_cfg):
         [-1.15, 4.30], [-1.65, 3.20], [-1.65, 0.50], [-1.25, 0.00],
     ], dtype=float)
 
-    mode = gabarit_cfg.get("mode", "Default")
-    if mode == "Custom dimensions":
+    mode = gabarit_cfg.get("mode", "Par défaut")
+    if mode in ("Custom dimensions", "Dimensions personnalisées"):
         p = profil_defaut.copy()
         p[:, 0] *= _parse_float(gabarit_cfg.get("multiplicateur_largeur"), 1.0)
         p[:, 1] *= _parse_float(gabarit_cfg.get("multiplicateur_hauteur"), 1.0)
         return p.tolist()
 
-    if mode == "Custom profile" and gabarit_cfg.get("chemin_csv"):
-        df = pd.read_csv(gabarit_cfg["chemin_csv"])
+    if mode in ("Custom profile", "Profil CSV") and gabarit_cfg.get("chemin_csv"):
+        with open(gabarit_cfg["chemin_csv"], mode="r", encoding="utf-8-sig") as f:
+            sep = ";" if ";" in f.readline() else ","
+        df = pd.read_csv(gabarit_cfg["chemin_csv"], sep=sep, decimal=",")
         cols = df.select_dtypes(include=[np.number]).columns[:2]
         if len(cols) >= 2:
             pts = df[cols].dropna().values.astype(float)
+            col0_name = str(cols[0]).lower()
+            if "haut" in col0_name or "height" in col0_name or "y" in col0_name:
+                pts = pts[:, [1, 0]]
             if len(pts) > 0 and np.all(pts[:, 0] >= -1e-6):
                 gauche = pts[::-1].copy()
                 gauche[:, 0] = -gauche[:, 0]
@@ -181,24 +188,55 @@ def _sauvegarder_donnees_json(nouvelles_valeurs):
 
 
 # =============================================================================
-# 3. ROUTES FLASK (UI + RÉSULTATS + PROXY TUILES OSM + FRONTIÈRE PAYS)
+# 3. ROUTES FLASK (UI + SÉLECTION DOSSIER + RÉSULTATS + TUILES OSM + FRONTIÈRE)
 # =============================================================================
 @app.route("/")
 @app.route("/LBIRE2234")
 def page_accueil():
-    return render_template("index.html", standards_json=json.dumps(STANDARDS_AFRIQUE))
+    return render_template(
+        "index.html",
+        standards_json=json.dumps(STANDARDS_AFRIQUE),
+        default_output_dir=dossier_sortie_choisi,
+    )
+
+
+@app.route("/choisir_dossier", methods=["POST"])
+def choisir_dossier():
+    """Ouvre l'explorateur natif du système pour sélectionner le dossier d'enregistrement des outputs."""
+    global dossier_sortie_choisi
+    try:
+        import tkinter as tk
+        from tkinter import filedialog
+
+        root = tk.Tk()
+        root.withdraw()
+        root.attributes("-topmost", True)
+        dossier = filedialog.askdirectory(
+            title="Sélectionner le dossier d'enregistrement des résultats",
+            initialdir=dossier_sortie_choisi if os.path.isdir(dossier_sortie_choisi) else str(BASE_DIR),
+        )
+        root.destroy()
+
+        if dossier:
+            dossier_norm = str(Path(dossier).resolve())
+            dossier_sortie_choisi = dossier_norm
+            etat_analyse["dossier_output"] = dossier_norm
+            _sauvegarder_donnees_json({"dossier_resultats": dossier_norm})
+            return jsonify({"dossier_output": dossier_norm, "annule": False})
+        return jsonify({"dossier_output": dossier_sortie_choisi, "annule": True})
+    except Exception as exc:
+        return jsonify({"erreur": f"Impossible d'ouvrir l'explorateur : {exc}"}), 500
 
 
 @app.route("/resultats/<path:subpath>")
 def servir_resultats(subpath):
-    """Sert les rapports HTML, images annotées et graphiques via HTTP (évite le blocage file://)."""
-    base_res = Path(getattr(pipeline_main, "RESULTATS", BASE_DIR / "resultats_main")).resolve()
+    """Sert les rapports HTML, images annotées et graphiques via HTTP."""
+    base_res = Path(dossier_sortie_choisi).resolve()
     return send_from_directory(str(base_res), subpath)
 
 
 @app.route("/tuiles_osm/<int:z>/<int:x>/<int:y>.png")
 def proxy_tuiles_osm(z, x, y):
-    """Télécharge et met en cache les tuiles OpenStreetMap standard avec un User-Agent conforme."""
     fichier_cache = DOSSIER_CACHE_TUILES / f"osm_{z}_{x}_{y}.png"
     if fichier_cache.is_file() and fichier_cache.stat().st_size > 100:
         return Response(fichier_cache.read_bytes(), mimetype="image/png")
@@ -224,7 +262,6 @@ def proxy_tuiles_osm(z, x, y):
 
 @app.route("/frontiere/<iso3>.geojson")
 def frontiere_pays_geojson(iso3):
-    """Télécharge et met en cache le contour GeoJSON (ADM0) du pays sélectionné."""
     code = re.sub(r"[^A-Z]", "", str(iso3).upper())[:3]
     if len(code) != 3:
         return Response(status=400)
@@ -257,22 +294,44 @@ def frontiere_pays_geojson(iso3):
 
 @app.route("/stocker", methods=["POST"])
 def stocker():
+    global dossier_sortie_choisi
+
     video = request.files.get("video")
     fichier_gps_csv = request.files.get("gps_csv")
     nom_choisi = request.form.get("nom", "").strip()
     pays_selectionne = request.form.get("pays")
     standard_rail = request.form.get("standard_rail")
     resolution = request.form.get("resolution")
-    mode_detection = request.form.get("detection_mode")
-    mots_detection = _parse_liste_json(request.form.get("detection_mots", "[]"))
 
-    mode_gabarit = request.form.get("gabarit_mode")
+    # Dossier de sortie choisi par l'utilisateur (Explorateur ou champ texte)
+    dossier_out_req = request.form.get("dossier_output", "").strip()
+    if dossier_out_req:
+        dossier_sortie_choisi = str(Path(dossier_out_req).resolve())
+
+    # Paramètres de détection d'objets (Par défaut ou Personnalisé : YOLO26-COCO + YOLOE)
+    mode_detection = request.form.get("detection_mode", "Par défaut")
+    yolo26_classes = _parse_liste_json(request.form.get("yolo26_classes") or request.form.get("classes_coco", "[]"))
+    yolo26_conf_raw = request.form.get("yolo26_confiance_pct") or request.form.get("confiance_pct")
+    yolo26_confiance = round(_parse_float(yolo26_conf_raw, 60.0) / 100.0, 4)
+
+    yoloe_mots = _parse_liste_json(
+        request.form.get("yoloe_mots")
+        or request.form.get("detection_mots")
+        or request.form.get("objets_extra", "[]")
+    )
+    yoloe_conf_raw = request.form.get("yoloe_confiance_pct")
+    yoloe_confiance = round(_parse_float(yoloe_conf_raw, 40.0) / 100.0, 4)
+
+    # Paramètres du gabarit
+    mode_gabarit = request.form.get("gabarit_mode", "Par défaut")
+    facteur_largeur = _parse_float(request.form.get("gabarit_largeur"), 1.0)
+    facteur_hauteur = _parse_float(request.form.get("gabarit_hauteur"), 1.0)
     fichier_gabarit_csv = request.files.get("gabarit_csv")
+
+    # Échantillonnage des frames
     frame_sampling = request.form.get("frame_sampling", "1/1")
 
-    conf_raw = _parse_float(request.form.get("confiance_pct"), 55.0)
-    confiance = 0.55 if conf_raw >= 90 else round(conf_raw / 100.0, 4)
-
+    # Cases à cocher : modules et profondeur d'analyse du pipeline
     activer_rails = _parse_bool(request.form.get("activer_detection_rails"), True)
     rails_yolo = _parse_bool(request.form.get("methode_rails_yolo"), True)
     rails_deeplab = _parse_bool(request.form.get("methode_rails_deeplab"), True)
@@ -326,35 +385,39 @@ def stocker():
             chemin_gps_sauve = str((BASE_DIR / "donnees_gps_video.csv").resolve())
 
         info_gabarit = {"mode": mode_gabarit}
-        if mode_gabarit == "Custom dimensions":
-            info_gabarit["multiplicateur_largeur"] = _parse_float(request.form.get("gabarit_largeur"), 1.0)
-            info_gabarit["multiplicateur_hauteur"] = _parse_float(request.form.get("gabarit_hauteur"), 1.0)
-        elif mode_gabarit == "Custom profile" and fichier_gabarit_csv and fichier_gabarit_csv.filename:
+        if mode_gabarit in ("Custom dimensions", "Dimensions personnalisées"):
+            info_gabarit["multiplicateur_largeur"] = facteur_largeur
+            info_gabarit["multiplicateur_hauteur"] = facteur_hauteur
+        elif mode_gabarit in ("Custom profile", "Profil CSV") and fichier_gabarit_csv and fichier_gabarit_csv.filename:
             chemin_csv = DOSSIER_STOCKAGE / f"{nom_choisi}_gabarit.csv"
             fichier_gabarit_csv.save(str(chemin_csv))
             info_gabarit["chemin_csv"] = str(chemin_csv)
 
+        is_custom_det = mode_detection in ("Personnalisé", "Custom")
         videos_enregistrees.append({
             "nom": nouveau_nom,
             "nom_analyse": nom_choisi,
             "pays": pays_selectionne,
+            "standard_ferroviaire": standard_rail,
             "ecartement_mm": _extraire_ecartement_mm(standard_rail),
             "resolution": resolution,
             "chemin": str(chemin_complet),
+            "dossier_resultats": dossier_sortie_choisi,
             "gps_csv": chemin_gps_sauve,
             "detection": mode_detection,
-            "mots_cles": mots_detection if mode_detection == "Custom" else [],
+            "classes_coco": yolo26_classes if is_custom_det else [],
+            "mots_cles": yoloe_mots if is_custom_det else [],
+            "confiance": yolo26_confiance,
+            "confiance_extra": yoloe_confiance,
             "gabarit": info_gabarit,
             "frame_sampling": frame_sampling,
-            "confiance": confiance,
             "options_analyse": options_analyse,
         })
 
     noms_en_attente = [v["nom"] for v in videos_enregistrees]
-    base_res = getattr(pipeline_main, "RESULTATS", BASE_DIR / "resultats_main")
-    dossier_prevu = str(Path(base_res) / f"{nom_choisi or 'run'}_<horodatage>")
+    dossier_prevu = str(Path(dossier_sortie_choisi) / f"{nom_choisi or 'run'}_<horodatage>")
     return jsonify({
-        "statut": f"Video '{nouveau_nom}' added! Output folder: {dossier_prevu}",
+        "statut": f"Vidéo '{nouveau_nom}' ajoutée à la liste !",
         "dossier_output": dossier_prevu,
         "videos_en_attente": noms_en_attente,
     })
@@ -365,11 +428,8 @@ def _lancer_main_py_worker(liste_videos):
         etat_analyse["en_cours"] = True
         etat_analyse["dernier_rapport"] = None
         etat_analyse["dernier_rapport_url"] = None
-        etat_analyse["dossier_output"] = None
 
         try:
-            base_res = Path(getattr(pipeline_main, "RESULTATS", BASE_DIR / "resultats_main")).resolve()
-
             for idx, v in enumerate(liste_videos, start=1):
                 etat_analyse["message"] = f"[{idx}/{len(liste_videos)}] Exécution de main.py sur {v['nom']}..."
                 print(f"\n[APP] {etat_analyse['message']}", flush=True)
@@ -383,17 +443,29 @@ def _lancer_main_py_worker(liste_videos):
 
                 part_div = str(v.get("frame_sampling", "1/1")).split("/")[-1].strip()
                 pas_extraction = max(1, int(part_div)) if part_div.isdigit() else None
-                opts = v.get("options_analyse", {})
+                opts = dict(v.get("options_analyse", {}))
+
+                is_custom_det = v.get("detection") in ("Personnalisé", "Custom")
+                classes_coco = v.get("classes_coco") if (is_custom_det and v.get("classes_coco")) else None
+                objets_extra = v.get("mots_cles") if (is_custom_det and v.get("mots_cles")) else None
+                if is_custom_det and objets_extra and opts.get("activer_detection_objets", True):
+                    opts["yoloe"] = True
+
+                dossier_base_run = Path(v.get("dossier_resultats") or dossier_sortie_choisi).resolve()
+                dossier_base_run.mkdir(parents=True, exist_ok=True)
+                pipeline_main.RESULTATS = dossier_base_run
 
                 _sauvegarder_donnees_json({
                     "video": video_proc,
+                    "dossier_resultats": str(dossier_base_run),
                     "gps_csv": v.get("gps_csv"),
                     "nom_analyse": nom_clean,
                     "pays": v.get("pays"),
                     "ecartement_mm": v["ecartement_mm"],
                     "conf": v["confiance"],
-                    "conf_extra": min(0.40, v["confiance"]),
-                    "objets_extra": v["mots_cles"] if (v.get("detection") == "Custom" and v.get("mots_cles")) else None,
+                    "conf_extra": v.get("confiance_extra", min(0.40, v["confiance"])),
+                    "classes_coco": classes_coco,
+                    "objets_extra": objets_extra,
                     "pas_extraction": pas_extraction,
                     "profil_gabarit": _construire_profil_gabarit(v.get("gabarit")),
                     **opts,
@@ -401,8 +473,8 @@ def _lancer_main_py_worker(liste_videos):
 
                 dossier_run = pipeline_main.main()
                 if dossier_run is None:
-                    candidats_dossiers = sorted(base_res.glob(f"{nom_clean}*"), key=lambda p: p.stat().st_mtime, reverse=True)
-                    dossier_run = candidats_dossiers[0] if candidats_dossiers else base_res
+                    candidats_dossiers = sorted(dossier_base_run.glob(f"{nom_clean}*"), key=lambda p: p.stat().st_mtime, reverse=True)
+                    dossier_run = candidats_dossiers[0] if candidats_dossiers else dossier_base_run
 
                 dossier_run = Path(dossier_run).resolve()
                 etat_analyse["dossier_output"] = str(dossier_run)
@@ -415,16 +487,13 @@ def _lancer_main_py_worker(liste_videos):
                     if candidat.exists():
                         etat_analyse["dernier_rapport"] = str(candidat)
                         try:
-                            rel_url = candidat.relative_to(base_res).as_posix()
+                            rel_url = candidat.relative_to(dossier_base_run).as_posix()
                             etat_analyse["dernier_rapport_url"] = f"http://127.0.0.1:5000/resultats/{rel_url}"
                         except ValueError:
                             etat_analyse["dernier_rapport_url"] = candidat.as_uri()
                         break
 
-            etat_analyse["message"] = (
-                f"Terminé pour {len(liste_videos)} vidéo(s) ! "
-                f"Dossier output : {etat_analyse['dossier_output']}"
-            )
+            etat_analyse["message"] = f"Terminé pour {len(liste_videos)} vidéo(s) !"
             url_cible = etat_analyse["dernier_rapport_url"] or (
                 Path(etat_analyse["dernier_rapport"]).resolve().as_uri() if etat_analyse["dernier_rapport"] else None
             )
