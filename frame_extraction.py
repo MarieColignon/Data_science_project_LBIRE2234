@@ -103,6 +103,8 @@ def main():
                         help="Vidéo : nom de fichier (cherché dans video/) ou chemin. Par défaut : la 1re du dossier video")
     parser.add_argument("--out", type=str, default=None,
                         help="Nom du dossier créé dans datasets/ (par défaut : nom de la vidéo)")
+    parser.add_argument("--out-dir", type=str, default=None,
+                        help="Chemin complet du dossier de sortie (remplace datasets/<--out> ; utilisé par main.py)")
     parser.add_argument("--step", type=int, default=6,
                         help="Garde 1 frame sur STEP (6 = on divise le nombre de frames par 6)")
     parser.add_argument("--frames", type=int, default=None,
@@ -129,7 +131,7 @@ def main():
 
     # --- Dossier de sortie ---
     out_name = args.out or re.sub(r"[^\w.\-]+", "_", video_path.stem).strip("_")
-    out_dir = base / "datasets" / out_name
+    out_dir = Path(args.out_dir) if args.out_dir else base / "datasets" / out_name
     img_dir = out_dir / "images"
 
     existing = [p for p in img_dir.glob("frame_*") if p.suffix.lower() in (".jpg", ".png")] if img_dir.exists() else []

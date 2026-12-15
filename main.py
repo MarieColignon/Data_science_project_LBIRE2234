@@ -183,7 +183,7 @@ def chemin_depot(chemin):
     return p if p.is_absolute() else DEPOT / p
 
 
-def extraire_images(video, nom_dataset, max_images):
+def extraire_images(video, dossier, max_images):
     cap = cv2.VideoCapture(str(video))
     fps = cap.get(cv2.CAP_PROP_FPS)
     cap.release()
@@ -194,11 +194,10 @@ def extraire_images(video, nom_dataset, max_images):
 
     lancer_script(
         DEPOT / "frame_extraction.py",
-        ["--video", video, "--out", nom_dataset, "--step", pas, "--overwrite"],
+        ["--video", video, "--out-dir", dossier, "--step", pas, "--overwrite"],
         DEPOT,
     )
 
-    dossier = DEPOT / "datasets" / nom_dataset
     infos = pd.read_csv(dossier / "frames_info.csv", sep=";")
     images = sorted((dossier / "images").glob("frame_*"))
     if max_images and len(images) > max_images:
@@ -211,8 +210,8 @@ def extraire_images(video, nom_dataset, max_images):
     return dossier, images
 
 
-def detecter_objets(nom_dataset):
-    arguments = ["--dataset", nom_dataset]
+def detecter_objets(dossier_images, dossier_detections):
+    arguments = ["--images-dir", dossier_images, "--out-dir", dossier_detections]
     if REGLAGES["classes_coco"]:
         arguments += ["--classes", *REGLAGES["classes_coco"]]
     if not REGLAGES["yoloe"]:
@@ -247,65 +246,6 @@ def segmenter_scene(segformer, images, dossier_seg):
             if cible.exists():
                 shutil.rmtree(cible, ignore_errors=True)
                 print(f"  [OPTION] Masque ignoré (décoché) : {sous_dossier}")
-
-
-def assembler_dossier_intermediaires(dossier_run, dossier_dataset):
-    inter = dossier_run / "intermediaires"
-    inter.mkdir(parents=True, exist_ok=True)
-
-    d_ext = inter / "01_extraction_video"
-    if (dossier_dataset / "images").exists():
-        shutil.copytree(dossier_dataset / "images", d_ext / "images", dirs_exist_ok=True)
-    for f_meta in ("frames_info.csv", "extraction.json"):
-        if (dossier_dataset / f_meta).is_file():
-            shutil.copy2(dossier_dataset / f_meta, d_ext / f_meta)
-
-    d_rails = inter / "02_rails"
-    d_rails.mkdir(parents=True, exist_ok=True)
-    for f_rail_name in (
-        "trajectoire_rails_auto.csv",
-        "rails_1_yolo.csv",
-        "rails_2_deeplab.csv",
-        "comparaison_yolo_vs_deeplab.png",
-    ):
-        src_r = dossier_run / "output_profondeur" / f_rail_name
-        if src_r.is_file():
-            shutil.copy2(src_r, d_rails / src_r.name)
-    src_rendus_rails = dossier_run / "output_profondeur" / "rendus_rails"
-    if src_rendus_rails.is_dir():
-        shutil.copytree(src_rendus_rails, d_rails / "rendus_rails", dirs_exist_ok=True)
-
-    d_obj = inter / "03_detections_objets"
-    d_obj.mkdir(parents=True, exist_ok=True)
-    for sub in ("labels", "labels_conf"):
-        if (dossier_dataset / sub).is_dir():
-            shutil.copytree(dossier_dataset / sub, d_obj / sub, dirs_exist_ok=True)
-    for f_obj in ("classes.txt", "detection_params.json"):
-        if (dossier_dataset / f_obj).is_file():
-            shutil.copy2(dossier_dataset / f_obj, d_obj / f_obj)
-
-    src_seg = dossier_run / "output_profondeur" / "segmentation_scene"
-    if src_seg.is_dir():
-        shutil.copytree(src_seg, inter / "04_segmentation_scene", dirs_exist_ok=True)
-
-    src_prof = dossier_run / "output_profondeur" / "cartes_profondeur"
-    if src_prof.is_dir():
-        shutil.copytree(src_prof, inter / "05_profondeur", dirs_exist_ok=True)
-
-    d_gab = inter / "06_gabarit_2d_et_3d"
-    d_gab.mkdir(parents=True, exist_ok=True)
-    for csv_name in ("gabarit_2d.csv", "frames_resultats_3d.csv", "trajectoires_objets_3d.csv"):
-        p_csv = dossier_run / "output_profondeur" / csv_name
-        if p_csv.is_file():
-            shutil.copy2(p_csv, d_gab / csv_name)
-    src_vis_2d = dossier_run / "output_profondeur" / "visuels_gabarit_2d"
-    if src_vis_2d.is_dir():
-        shutil.copytree(src_vis_2d, d_gab / "visuels_gabarit_2d", dirs_exist_ok=True)
-    src_annot = dossier_run / "sorties_analyse_profondeur"
-    if src_annot.is_dir():
-        shutil.copytree(src_annot, d_gab / "frames_annotees_3d", dirs_exist_ok=True)
-
-    return inter
 
 
 def generer_listing_outputs(dossier_run, dossier_inter, temps_etapes, segformer_actif, utiliser_3d, duree_s):
@@ -570,8 +510,11 @@ def main():
 
     etape(1, "Extraction des images depuis la vidéo (frame_extraction.py)")
     t0 = time.perf_counter()
-    nom_dataset = f"main_{nom_run}"
-    dossier_dataset, images = extraire_images(video, nom_dataset, REGLAGES["max_images"])
+    # Chaque étape écrit directement dans intermediaires/ (aucune copie a posteriori)
+    dossier_inter = dossier_run / "intermediaires"
+    dossier_dataset = dossier_inter / "01_extraction_video"
+    dossier_detections = dossier_inter / "03_detections_objets"
+    dossier_dataset, images = extraire_images(video, dossier_dataset, REGLAGES["max_images"])
     dt = time.perf_counter() - t0
     temps_etapes.append(("1. Extraction vidéo", dt))
     print(f"  [TEMPS] Étape 1 terminée en {dt:.2f} s")
@@ -581,13 +524,13 @@ def main():
         csv_rails = chemin_depot(REGLAGES["rails_csv"])
         print(f"\n[INFO] Utilisation du CSV rails fourni : {csv_rails}")
     elif not REGLAGES.get("activer_detection_rails", True):
-        csv_rails = dossier_run / "output_profondeur" / "trajectoire_rails_auto.csv"
+        csv_rails = dossier_run / "intermediaires" / "02_rails" / "trajectoire_rails_auto.csv"
         print("\n[INFO] Détection des rails désactivée (case décochée).")
     else:
         etape("1b", "Détection & fusion sémantique des rails (rails_fusion.py)")
         fusion_mod = charger_script(DEPOT / "rails_fusion.py", "depot_fusion_rails")
-        csv_rails = dossier_run / "output_profondeur" / "trajectoire_rails_auto.csv"
-        dossier_rendus_rails = dossier_run / "output_profondeur" / "rendus_rails"
+        csv_rails = dossier_run / "intermediaires" / "02_rails" / "trajectoire_rails_auto.csv"
+        dossier_rendus_rails = dossier_run / "intermediaires" / "02_rails" / "rendus_rails"
 
         yolo_actif = (
             str(chemin_depot(REGLAGES["modele_rails"]))
@@ -618,12 +561,12 @@ def main():
     if REGLAGES.get("activer_detection_objets", True):
         etape(2, "Détection des objets (object_detection.py)")
         t0 = time.perf_counter()
-        detecter_objets(nom_dataset)
+        detecter_objets(dossier_dataset, dossier_detections)
         dt = time.perf_counter() - t0
         temps_etapes.append(("2. Détection d'objets (YOLO + YOLOE)", dt))
         print(f"  [TEMPS] Étape 2 terminée en {dt:.2f} s")
     else:
-        (dossier_dataset / "labels").mkdir(parents=True, exist_ok=True)
+        (dossier_detections / "labels").mkdir(parents=True, exist_ok=True)
         print("\n[INFO] Détection d'objets désactivée (case décochée).")
 
     dossier_veg = None
@@ -631,7 +574,7 @@ def main():
         etape(3, "Segmentation scène SegFormer-B5 (scene_segmentation.py)")
         t0 = time.perf_counter()
         segformer = charger_script(DEPOT / "scene_segmentation.py", "depot_segformer")
-        dossier_seg = dossier_run / "output_profondeur" / "segmentation_scene"
+        dossier_seg = dossier_run / "intermediaires" / "04_segmentation_scene"
         segmenter_scene(segformer, images, dossier_seg)
         dossier_veg = dossier_seg
         dt = time.perf_counter() - t0
@@ -650,6 +593,7 @@ def main():
             resultat = app.traiter_donnees(
                 nom_csv=str(csv_rails),
                 dossier_dataset=str(dossier_dataset),
+                dossier_detections=str(dossier_detections),
                 dossier_veg=str(dossier_veg) if dossier_veg else "vegetation",
                 nb_frames_max=len(images),
                 public_seg_model=pub_seg,
@@ -659,6 +603,7 @@ def main():
             resultat = app.traiter_donnees(
                 nom_csv=str(csv_rails),
                 dossier_dataset=str(dossier_dataset),
+                dossier_detections=str(dossier_detections),
                 dossier_veg=str(dossier_veg) if dossier_veg else "vegetation",
                 nb_frames_max=len(images),
             )
@@ -691,7 +636,11 @@ def main():
     if REGLAGES.get("generer_video", True):
         etape(5, "Création de la vidéo finale MP4")
         t0 = time.perf_counter()
-        dossier_img_annot = dossier_run / ("sorties_analyse_profondeur" if REGLAGES["utiliser_3d"] else "sorties_analyse")
+        dossier_img_annot = (
+            dossier_run / "intermediaires" / "06_gabarit_2d_et_3d" / "frames_annotees_3d"
+            if REGLAGES["utiliser_3d"]
+            else dossier_run / "sorties_analyse"
+        )
         imgs_rendu = sorted(dossier_img_annot.glob("*.jpg"))
         if imgs_rendu:
             prem = lire_image(imgs_rendu[0])
@@ -712,12 +661,6 @@ def main():
         print(f"  [TEMPS] Étape 5 terminée en {dt:.2f} s")
     else:
         print("\n[INFO] Montage vidéo MP4 désactivé (case décochée).")
-
-    etape(6, "Centralisation des outputs intermédiaires (intermediaires/)")
-    t0 = time.perf_counter()
-    dossier_inter = assembler_dossier_intermediaires(dossier_run, dossier_dataset)
-    dt = time.perf_counter() - t0
-    temps_etapes.append(("6. Copie & classement intermédiaires", dt))
 
     duree_totale = time.perf_counter() - debut_global
     generer_listing_outputs(

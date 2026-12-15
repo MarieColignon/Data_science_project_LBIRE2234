@@ -251,6 +251,7 @@ def traiter_donnees(
     dossier_veg="vegetation",
     nb_frames_max=180,
     utiliser_profondeur=False,
+    dossier_detections=None,
 ):
     os.makedirs(DOSSIER_SORTIE, exist_ok=True)
     os.makedirs(DOSSIER_ANALYSE_IMG, exist_ok=True)
@@ -268,8 +269,10 @@ def traiter_donnees(
         print(f"[INFO] Modèle Depth Anything V2 initialisé sur {depth_estimator.device}")
 
     dir_images = os.path.join(dossier_dataset, "images")
-    dir_labels = os.path.join(dossier_dataset, "labels")
-    noms_classes = charger_noms_classes(dossier_dataset)
+    # Labels et classes.txt : dossier des détections s'il est séparé des images (main.py), sinon le dataset
+    dossier_detections = dossier_detections or dossier_dataset
+    dir_labels = os.path.join(dossier_detections, "labels")
+    noms_classes = charger_noms_classes(dossier_detections)
     print(f"[INFO] Dossier images : {dir_images} | Dossier labels : {dir_labels}")
 
     veg_info = localiser_dossier_vegetation(dossier_veg)

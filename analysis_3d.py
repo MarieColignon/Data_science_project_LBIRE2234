@@ -2,8 +2,8 @@
 """
 PIPELINE PRINCIPAL 3D (Depth Anything V2 + SegFormer-B5 + Rails + Gabarit 2D + SIG + Leaflet)
 ===========================================================================================
-- Output final (sorties_analyse_profondeur/ -> vidéo MP4) : propre, gabarit 3D rouge vif
-- Output intermédiaire (output_profondeur/visuels_gabarit_2d/ -> intermediaires/06_gabarit_2d_et_3d/visuels_gabarit_2d/) :
+- Frames annotées (intermediaires/06_gabarit_2d_et_3d/frames_annotees_3d/ -> vidéo MP4) : propre, gabarit 3D rouge vif
+- Visuels intermédiaires (intermediaires/06_gabarit_2d_et_3d/visuels_gabarit_2d/) :
   couloir 2D bleu-cyan translucide + encadrement mauve vif sur les objets/déchets du Gabarit 2D
 - Ordre SIG garanti : génération des Shapefiles (.shp) AVANT le Dashboard HTML Leaflet
 - CSV GPS : uniquement celui fourni avec la vidéo (CHEMIN_GPS_CSV, réglé par main.py)
@@ -59,8 +59,12 @@ from ground_corridor import (
 
 # Chemins relatifs au dossier courant : main.py s'y place (dossier du run, propre à chaque analyse)
 # avant d'appeler traiter_donnees(). Les dossiers sont créés pendant l'analyse, pas à l'import.
-DOSSIER_SORTIE_PROF = "output_profondeur"
-DOSSIER_SEGMENTATION = os.path.join(DOSSIER_SORTIE_PROF, "segmentation_scene")
+# Chaque sortie est écrite une seule fois, directement dans intermediaires/ (pas de copie a posteriori).
+DOSSIER_INTERMEDIAIRES = "intermediaires"
+DOSSIER_SEGMENTATION = os.path.join(DOSSIER_INTERMEDIAIRES, "04_segmentation_scene")
+DOSSIER_CARTES_PROFONDEUR = os.path.join(DOSSIER_INTERMEDIAIRES, "05_profondeur")
+DOSSIER_GABARIT = os.path.join(DOSSIER_INTERMEDIAIRES, "06_gabarit_2d_et_3d")
+DOSSIER_FRAMES_ANNOTEES = os.path.join(DOSSIER_GABARIT, "frames_annotees_3d")
 
 # --- Drapeaux et paramètres pilotables dynamiquement par main.py / app.py ---
 CARTES_PROFONDEUR = True
@@ -259,6 +263,7 @@ def _sauver_visuel_intermediaire_gabarit_2d(
 def traiter_donnees_profondeur(
     nom_csv,
     dossier_dataset,
+    dossier_detections=None,
     nb_frames_max=180,
     utiliser_segformer_live=True,
     dossier_segmentation=DOSSIER_SEGMENTATION,
@@ -300,8 +305,10 @@ def traiter_donnees_profondeur(
     estimateur_profondeur = None
     video_nom_manifeste, infos_manifeste = _charger_manifeste_preprocessing(dossier_dataset)
     dir_images = os.path.join(dossier_dataset, "images")
-    dir_labels = os.path.join(dossier_dataset, "labels")
-    noms_classes = charger_noms_classes(dossier_dataset)
+    # Labels et classes.txt : dossier des détections s'il est séparé des images (main.py), sinon le dataset
+    dossier_detections = dossier_detections or dossier_dataset
+    dir_labels = os.path.join(dossier_detections, "labels")
+    noms_classes = charger_noms_classes(dossier_detections)
 
     fichiers_img = []
     for ext in ("*.jpg", "*.jpeg", "*.png"):
@@ -324,8 +331,8 @@ def traiter_donnees_profondeur(
     historique_veg_zones = {g: {"frames": [], "secs": [], "pks": [], "pct_max": 0.0} for g in noms_3_gabarits}
     historique_infra_zones = {g: {"frames": [], "secs": [], "pks": [], "pct_max": 0.0} for g in noms_3_gabarits}
 
-    dir_cartes_out = os.path.join("output_profondeur", "cartes_profondeur")
-    dir_visuels_2d_inter = os.path.join("output_profondeur", "visuels_gabarit_2d")
+    dir_cartes_out = DOSSIER_CARTES_PROFONDEUR
+    dir_visuels_2d_inter = os.path.join(DOSSIER_GABARIT, "visuels_gabarit_2d")
     if CARTES_PROFONDEUR:
         os.makedirs(dir_cartes_out, exist_ok=True)
     if GABARIT_2D_SOL:
@@ -744,13 +751,14 @@ def traiter_donnees_profondeur(
 
                 bilan_2d["nb_objets_detectes_frame"] = len(current_tracked_objects)
 
-                os.makedirs("sorties_analyse_profondeur", exist_ok=True)
+                os.makedirs(DOSSIER_FRAMES_ANNOTEES, exist_ok=True)
                 out_img_name = f"resultat_3d_{nom_frame}.jpg"
-                out_img_path = os.path.join("sorties_analyse_profondeur", out_img_name)
+                out_img_path = os.path.join(DOSSIER_FRAMES_ANNOTEES, out_img_name)
                 ok_enc, buf_out = cv2.imencode(".jpg", img)
                 if ok_enc:
                     buf_out.tofile(out_img_path)
-                img_annot_path = f"../sorties_analyse_profondeur/{out_img_name}"
+                # Lien relatif depuis output/trace_interactif_3d.html
+                img_annot_path = f"../{DOSSIER_FRAMES_ANNOTEES.replace(os.sep, '/')}/{out_img_name}"
 
             prev_gray = curr_gray
 
@@ -766,11 +774,11 @@ def traiter_donnees_profondeur(
             "img_path": img_annot_path,
         })
 
-    os.makedirs("output_profondeur", exist_ok=True)
+    os.makedirs(DOSSIER_GABARIT, exist_ok=True)
     df_frames_final = pd.DataFrame(frames_data)
-    df_frames_final.to_csv(os.path.join("output_profondeur", "frames_resultats_3d.csv"), index=False, encoding="utf-8-sig")
+    df_frames_final.to_csv(os.path.join(DOSSIER_GABARIT, "frames_resultats_3d.csv"), index=False, encoding="utf-8-sig")
     if trajectoires_objets_log:
-        pd.DataFrame(trajectoires_objets_log).to_csv(os.path.join("output_profondeur", "trajectoires_objets_3d.csv"), index=False, encoding="utf-8-sig")
+        pd.DataFrame(trajectoires_objets_log).to_csv(os.path.join(DOSSIER_GABARIT, "trajectoires_objets_3d.csv"), index=False, encoding="utf-8-sig")
 
     somme_objets_video = int(df_frames_final["nb_objets_detectes_frame"].sum()) if "nb_objets_detectes_frame" in df_frames_final else 0
     frames_avec_recouvrement_2d = int((df_frames_final["g2d_statut"] == "overlap_observed").sum()) if "g2d_statut" in df_frames_final else 0
@@ -778,7 +786,7 @@ def traiter_donnees_profondeur(
     print(f"[BILAN-GABARIT-2D] Frames avec recouvrement 2D observé : {frames_avec_recouvrement_2d}/{nb_total}")
 
     if GABARIT_2D_SOL and resultats_gabarit_2d_stream:
-        csv_g2d = os.path.join("output_profondeur", "gabarit_2d.csv")
+        csv_g2d = os.path.join(DOSSIER_GABARIT, "gabarit_2d.csv")
         if os.path.exists(csv_g2d):
             os.remove(csv_g2d)
         export_gabarit_2d_csv(resultats_gabarit_2d_stream, csv_g2d, delimiter=";")
@@ -940,6 +948,7 @@ def traiter_donnees(
     nom_csv,
     dossier_dataset,
     dossier_veg="vegetation",
+    dossier_detections=None,
     nb_frames_max=180,
     public_seg_model=None,
     litter_seg_model=None,
@@ -958,6 +967,7 @@ def traiter_donnees(
     res = traiter_donnees_profondeur(
         nom_csv=nom_csv,
         dossier_dataset=dossier_dataset,
+        dossier_detections=dossier_detections,
         nb_frames_max=nb_frames_max,
         utiliser_segformer_live=seg_live,
         dossier_segmentation=dossier_seg,

@@ -480,7 +480,6 @@ def _lancer_main_py_worker(liste_videos):
 
                 for candidat in [
                     dossier_run / "output" / "trace_interactif_3d.html",
-                    dossier_run / "output_profondeur" / "trace_interactif_3d.html",
                     dossier_run / "output" / "rapport_unifie.html",
                 ]:
                     if candidat.exists():

@@ -317,7 +317,7 @@ def generer_bloc_html_evolution_objets(resultat, dossier_sortie="output"):
     """
 
 
-def generer_graphe_evolution_objets(resultat, dossier_sortie="output_profondeur", nom_html="evolution_objets_3d.html"):
+def generer_graphe_evolution_objets(resultat, dossier_sortie="output", nom_html="evolution_objets_3d.html"):
     """Conserve l'export autonome HTML + CSV si appelé directement."""
     series_liste, _, df_bilan = _construire_series_et_bilan(resultat)
     if not series_liste or not HAS_PLOTLY:

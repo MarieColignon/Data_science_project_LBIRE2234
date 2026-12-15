@@ -63,6 +63,11 @@ def main():
     parser = argparse.ArgumentParser(description="Détection d'objets (YOLO26 + YOLOE-26) et écriture des labels.")
     parser.add_argument("--dataset", type=str, default=None)
     parser.add_argument("--out", type=str, default=None)
+    # Chemins complets (utilisés par main.py) : remplacent la recherche dans datasets/
+    parser.add_argument("--images-dir", type=str, default=None,
+                        help="Dossier contenant images/ (remplace --dataset)")
+    parser.add_argument("--out-dir", type=str, default=None,
+                        help="Dossier où écrire labels/, labels_conf/, classes.txt (remplace --out)")
     parser.add_argument("--classes", nargs="+", default=DEFAULT_COCO)
     parser.add_argument("--extra", nargs="+", default=DEFAULT_EXTRA)
     parser.add_argument("--no-extra", action="store_true")
@@ -93,23 +98,28 @@ def main():
 
     base = Path(__file__).resolve().parent
     datasets_dir = base / "datasets"
-    available = sorted(p.name for p in datasets_dir.iterdir() if p.is_dir()) if datasets_dir.exists() else []
 
-    name = args.dataset
-    if name is None:
-        with_images = [n for n in available if (datasets_dir / n / "images").exists()
-                       or (datasets_dir / n / "source.txt").exists()]
-        if len(with_images) == 1:
-            name = with_images[0]
-        else:
-            raise SystemExit("Précise --dataset. Disponibles : " + (", ".join(available) or "aucun"))
+    if args.images_dir:
+        frames_dir = Path(args.images_dir)
+        frames_name = frames_dir.name
+        name = None
+    else:
+        available = sorted(p.name for p in datasets_dir.iterdir() if p.is_dir()) if datasets_dir.exists() else []
+        name = args.dataset
+        if name is None:
+            with_images = [n for n in available if (datasets_dir / n / "images").exists()
+                           or (datasets_dir / n / "source.txt").exists()]
+            if len(with_images) == 1:
+                name = with_images[0]
+            else:
+                raise SystemExit("Précise --dataset. Disponibles : " + (", ".join(available) or "aucun"))
 
-    in_dir = datasets_dir / name
-    if not in_dir.exists():
-        raise SystemExit(f"Dataset introuvable : {in_dir}")
+        in_dir = datasets_dir / name
+        if not in_dir.exists():
+            raise SystemExit(f"Dataset introuvable : {in_dir}")
 
-    frames_name = (in_dir / "source.txt").read_text().strip() if (in_dir / "source.txt").exists() else name
-    frames_dir = datasets_dir / frames_name
+        frames_name = (in_dir / "source.txt").read_text().strip() if (in_dir / "source.txt").exists() else name
+        frames_dir = datasets_dir / frames_name
     img_dir = frames_dir / "images"
 
     images = sorted(p for p in img_dir.glob("*") if p.suffix.lower() in IMG_EXT)
@@ -118,14 +128,18 @@ def main():
 
     print(f"Images : {img_dir} ({len(images)} frames)")
 
-    out_name = args.out or name
-    out_dir = datasets_dir / out_name
+    if args.out_dir:
+        out_dir = Path(args.out_dir)
+    elif args.out or name:
+        out_dir = datasets_dir / (args.out or name)
+    else:
+        raise SystemExit("Avec --images-dir, précise aussi --out-dir.")
     lbl_dir = out_dir / "labels"
     lbl_conf_dir = out_dir / "labels_conf"
     lbl_dir.mkdir(parents=True, exist_ok=True)
     lbl_conf_dir.mkdir(parents=True, exist_ok=True)
 
-    if out_dir.resolve() != frames_dir.resolve():
+    if not args.out_dir and out_dir.resolve() != frames_dir.resolve():
         (out_dir / "source.txt").write_text(frames_name + "\n")
 
     for p in list(lbl_dir.glob("frame_*.txt")) + list(lbl_conf_dir.glob("frame_*.txt")):
