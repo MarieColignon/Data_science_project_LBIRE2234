@@ -1,8 +1,8 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="fr">
 <head>
     <meta charset="UTF-8">
-    <title>LBIRE2234 - Video Upload</title>
+    <title>LBIRE2234 - Importation de vidéos</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 
@@ -11,31 +11,34 @@
 
     <div class="main-layout">
 
-        <!-- Colonne de gauche: Vidéo, Nom, CSV GPS, Pays et Standard ferroviaire -->
+        <!-- Colonne de gauche: Vidéo, Nom, CSV GPS, Pays, Standard ferroviaire et Dossier Output -->
         <div class="col-left">
 
             <!-- Zone de glisser-déposer de la vidéo -->
-            <div id="drag_and_drop" title="Drag and drop or click to upload a video"></div>
+            <div id="drag_and_drop" title="Glissez-déposez ou cliquez pour importer une vidéo"></div>
             <input type="file" id="file-input" accept="video/*" style="display: none;">
 
             <!-- Nom de sauvegarde de la vidéo + CSV GPS optionnel -->
             <div class="param-card">
-                <label for="video-nom" class="field-label">Video output name:</label>
-                <input type="text" id="video-nom" class="std-input" placeholder="Select a video first or type a name...">
+                <label for="video-nom" class="field-label">Nom du fichier vidéo :</label>
+                <input type="text" id="video-nom" class="std-input" placeholder="Sélectionnez d'abord une vidéo ou entrez un nom...">
 
-                <label for="gps-file-input" class="field-label" style="margin-top: 12px;">GPS coordinates CSV (optional):</label>
+                <div class="label-with-info" style="margin-top: 12px;">
+                    <label for="gps-file-input" class="field-label">Coordonnées GPS (.csv optionnel) :</label>
+                    <span class="info-bubble">?<span class="info-tooltip">Fichier CSV contenant la trace GPS associée à la vidéo pour la cartographie et le recalage OSM.</span></span>
+                </div>
                 <input type="file" id="gps-file-input" accept=".csv" class="std-input">
             </div>
 
             <!-- Pays d'origine et Écartement des rails -->
             <div class="param-card">
                 <div>
-                    <label class="field-label">Country of origin:</label>
+                    <label class="field-label">Pays d'origine :</label>
                     <div class="custom-select" id="pays-dropdown">
                         <div class="select-selected" id="select-trigger">
                             <div class="select-selected-content" id="selected-display">
                                 <img src="https://flagcdn.com/w40/dz.png" class="flag-icon">
-                                <span>Algeria</span>
+                                <span>Algérie</span>
                             </div>
                             <span>▼</span>
                         </div>
@@ -44,16 +47,35 @@
                 </div>
 
                 <div style="margin-top: 14px;">
-                    <label for="select-standard" class="field-label">Track gauge (rail spacing):</label>
+                    <label for="select-standard" class="field-label">Écartement des rails :</label>
                     <select id="select-standard" class="std-select" onchange="basculerCustomRail()"></select>
+                    <div id="standard-auto-info" style="margin-top: 6px; font-size: 0.85em; font-weight: 600;"></div>
                     
-                    <!-- Champ de saisie en mm si "Custom" est choisi -->
+                    <!-- Champ de saisie en mm si "Personnalisé" est choisi -->
                     <div id="custom-rail-box">
-                        <label for="input-custom-rail" style="font-size: 0.92em;">Custom width:</label>
+                        <label for="input-custom-rail" style="font-size: 0.92em;">Largeur personnalisée :</label>
                         <input type="number" id="input-custom-rail" min="1" step="1" value="1435">
                         <span style="font-weight: bold;">mm</span>
                     </div>
                 </div>
+            </div>
+
+            <!-- Emplacement et nom du dossier de sortie (output) -->
+            <div class="param-card">
+                <div class="label-with-info">
+                    <label for="output-dir-input" class="field-label">Dossier de destination (output) :</label>
+                    <span class="info-bubble">?<span class="info-tooltip">Cliquez sur Parcourir pour choisir dans l'explorateur le dossier où enregistrer les résultats. Laissez vide pour utiliser le dossier par défaut (resultats_main/).</span></span>
+                </div>
+                <div style="display: flex; gap: 6px; margin-top: 4px;">
+                    <input type="text" id="output-dir-input" class="std-input" value="{{ default_output_dir or '' }}" placeholder="Défaut : resultats_main/">
+                    <button type="button" id="btn-browse-output" onclick="choisirDossierOutput()" style="padding: 8px 12px; background-color: #0066cc; color: #ffffff; border: none; border-radius: 6px; font-weight: bold; cursor: pointer; white-space: nowrap;">Parcourir...</button>
+                </div>
+
+                <div class="label-with-info" style="margin-top: 12px;">
+                    <label for="output-folder-name" class="field-label">Nom du dossier output (optionnel) :</label>
+                    <span class="info-bubble">?<span class="info-tooltip">Nom personnalisé du sous-dossier créé pour cette analyse. Si vide, le nom automatique (&lt;nom_video&gt;_&lt;horodatage&gt;) sera utilisé.</span></span>
+                </div>
+                <input type="text" id="output-folder-name" class="std-input" placeholder="Laisser vide = nom automatique avec horodatage">
             </div>
 
         </div>
@@ -62,165 +84,243 @@
         <!-- Colonne de droite: Paramètres de traitement et d'analyse -->
         <div class="col-right">
 
-            <!-- Format/Résolution cible pour l'analyse -->
+            <!-- Format d'analyse -->
             <div class="param-card">
-                <label for="select-resolution" class="field-label">Target video format for analysis:</label>
-                <span class="helper-text">Resolution into which the video will be converted before analysis</span>
-                <select id="select-resolution" class="std-select">
-                    <option value="1920x1080 (1080p Full HD)" selected>1920x1080 (1080p Full HD - Standard)</option>
-                    <option value="1080x1920 (1080p Vertical)">1080x1920 (1080p Full HD - Vertical)</option>
-                    <option value="3840x2160 (4K UHD)">3840x2160 (4K UHD)</option>
-                    <option value="2160x3840 (4K Vertical)">2160x3840 (4K UHD - Vertical)</option>
-                    <option value="1280x720 (720p HD)">1280x720 (720p HD)</option>
-                    <option value="720x1280 (720p Vertical)">720x1280 (720p HD - Vertical)</option>
+                <div class="label-with-info">
+                    <label for="select-resolution" class="field-label">Format d'analyse :</label>
+                    <span class="info-bubble">?<span class="info-tooltip">résolution vidéo utilisée pour l'analyse. Une résolution plus élevée améliore la précision, mais ralentit le traitement.</span></span>
+                </div>
+                <select id="select-resolution" class="std-select" onchange="basculerCustomResolution()">
+                    <option value="qvga (320x240)">qvga (320x240)</option>
+                    <option value="vga (640x480)">vga (640x480)</option>
+                    <option value="svga (800x600)">svga (800x600)</option>
+                    <option value="xga (1024x768)">xga (1024x768)</option>
+                    <option value="hd (1280x720)">hd (1280x720)</option>
+                    <option value="720p (1280x720)">720p (1280x720)</option>
+                    <option value="fhd (1920x1080)" selected>fhd (1920x1080)</option>
+                    <option value="1080p (1920x1080)">1080p (1920x1080)</option>
+                    <option value="qhd (2560x1440)">qhd (2560x1440)</option>
+                    <option value="1440p (2560x1440)">1440p (2560x1440)</option>
+                    <option value="4k (3840x2160)">4k (3840x2160)</option>
+                    <option value="uhd (3840x2160)">uhd (3840x2160)</option>
+                    <option value="Personnalisé">Personnalisé (préciser L x H)...</option>
                 </select>
+
+                <!-- Champ personnalisé de résolution L x H (caché par défaut) -->
+                <div id="custom-resolution-box">
+                    <label for="input-res-largeur" style="font-size: 0.92em;">Taille personnalisée :</label>
+                    <input type="number" id="input-res-largeur" class="number-input" min="1" step="1" placeholder="Largeur">
+                    <span style="font-weight: bold;">×</span>
+                    <input type="number" id="input-res-hauteur" class="number-input" min="1" step="1" placeholder="Hauteur">
+                    <span style="font-size: 0.9em; color: #527a9e;">px</span>
+                </div>
             </div>
 
-            <!-- Section Détection (Default ou Custom) -->
-            <div class="param-card" id="section_detection">
+            <!-- Échantillonnage des images -->
+            <div class="param-card" id="section_framerate">
                 <div class="card-header">
-                    <span class="titre">Detection:</span>
-                    <label class="radio-option">
-                        <input type="radio" name="mode-detection" value="Default" checked onchange="basculerDetection()">
-                        Default
-                    </label>
-                    <label class="radio-option">
-                        <input type="radio" name="mode-detection" value="Custom" onchange="basculerDetection()">
-                        Custom
-                    </label>
-                </div>
-
-                <div class="sub-box" id="detection_personnalisee_box" style="align-items: flex-start;">
-                    <div class="input-mot-group">
-                        <input type="text" id="input-mot" placeholder="Add a keyword...">
-                        <button type="button" id="btn-ajouter-mot" onclick="ajouterMot()">+</button>
+                    <div class="label-with-info">
+                        <span class="titre">Échantillonnage des images :</span>
+                        <span class="info-bubble">?<span class="info-tooltip">Fraction d'images extraites de la vidéo pour l'analyse (ex. : 1/5 = analyse 1 image sur 5). Réduire cette fraction accélère le traitement, mais réduit la qualité de l'analyse.</span></span>
                     </div>
-                    <div id="liste-mots"></div>
+                    <div class="percent-group">
+                        <span style="font-weight: bold;">1 /</span>
+                        <input type="number" id="input-frame-diviseur" class="number-input" min="1" step="1" value="1" placeholder="ex. 5">
+                    </div>
                 </div>
             </div>
 
-            <!-- Section Gabarit/Loading gauge (3 options: Default, Custom dimensions et Custom CSV) -->
+            <!-- Gabarit ferroviaire (3 options: Par défaut, Dimensions personnalisées et Profil CSV) -->
             <div class="param-card" id="section_gabarit">
                 <div class="card-header">
-                    <span class="titre">Loading gauge:</span>
+                    <div class="label-with-info">
+                        <span class="titre">Gabarit ferroviaire :</span>
+                        <span class="info-bubble">?<span class="info-tooltip">Définit les paramètre du gabarit, le volume de 3D projeté autour des rails. Tout objet entrant dans cette zone sera signalé comme une intrusion.</span></span>
+                    </div>
                     <label class="radio-option">
-                        <input type="radio" name="mode-gabarit" value="Default" checked onchange="basculerGabarit()">
-                        Default
+                        <input type="radio" name="mode-gabarit" value="Par défaut" checked onchange="basculerGabarit()">
+                        Par défaut
+                        <span class="info-bubble">?<span class="info-tooltip">Applique le profil UIC 505-1. La largeur s'adapte automatiquement à l'écartement des rails détectés et la hauteur est fixée à 4,31 m.</span></span>
                     </label>
                     <label class="radio-option">
-                        <input type="radio" name="mode-gabarit" value="Custom dimensions" onchange="basculerGabarit()">
-                        Custom size
+                        <input type="radio" name="mode-gabarit" value="Dimensions personnalisées" onchange="basculerGabarit()">
+                        Taille personnalisée
+                        <span class="info-bubble">?<span class="info-tooltip">Applique un coefficient multiplicateur sur la largeur et la hauteur du profil UIC 505-1 (1 = taille d'origine). La forme globale du gabarit est conservée.</span></span>
                     </label>
                     <label class="radio-option">
-                        <input type="radio" name="mode-gabarit" value="Custom profile" onchange="basculerGabarit()">
-                        Custom CSV
+                        <input type="radio" name="mode-gabarit" value="Profil CSV" onchange="basculerGabarit()">
+                        CSV personnalisé
+                        <span class="info-bubble">?<span class="info-tooltip tooltip-wide">Importez un profil sur mesure (profil.csv).
+Valeurs positives en mètres, séparateur ; ou ,
+
+Exemple de format attendu :
+
+hauteur_m;demi_largeur_m
+0;1,645
+3,25;1,645
+3,7;1,425
+4,01;1,12
+4,31;0,525</span></span>
                     </label>
                 </div>
 
                 <!-- Option B: Multiplicateurs de largeur ET de hauteur -->
                 <div class="sub-box" id="gabarit_dimensions_box">
                     <div class="dim-group">
-                        <label for="input-facteur-largeur">Width ×</label>
+                        <label for="input-facteur-largeur">Largeur ×</label>
                         <input type="number" id="input-facteur-largeur" class="number-input" step="0.1" min="0.1" value="1.0">
                     </div>
                     <div class="dim-group">
-                        <label for="input-facteur-hauteur">Height ×</label>
+                        <label for="input-facteur-hauteur">Hauteur ×</label>
                         <input type="number" id="input-facteur-hauteur" class="number-input" step="0.1" min="0.1" value="1.0">
                     </div>
                 </div>
 
                 <!-- Option C: Zone de dépôt du CSV de demi-profil -->
                 <div class="sub-box" id="gabarit_csv_box" style="flex-direction: column;">
-                    <div id="gabarit_drop_zone" title="Drag & drop or click to upload half-profile (.csv)"></div>
+                    <div id="gabarit_drop_zone" title="Glissez-déposez ou cliquez pour importer le demi-profil (.csv)"></div>
                     <input type="file" id="gabarit-file-input" accept=".csv" style="display: none;">
                 </div>
             </div>
 
-            <!-- Section Frame sampling -->
-            <div class="param-card" id="section_framerate">
+            <!-- Paramètres de détection (Par défaut ou Personnalisé avec sélection d'objets YOLO26-COCO et YOLOE) -->
+            <div class="param-card" id="section_detection">
                 <div class="card-header">
-                    <span class="titre">Kept frame rate:</span>
-                    <div class="percent-group">
-                        <span style="font-weight: bold;">1 /</span>
-                        <input type="number" id="input-frame-diviseur" class="number-input" min="1" step="1" value="1" placeholder="e.g. 5">
+                    <span class="titre">Paramètres de détection :</span>
+                    <label class="radio-option">
+                        <input type="radio" name="mode-detection" value="Par défaut" checked onchange="basculerDetection()">
+                        Par défaut
+                        <span class="info-bubble">?<span class="info-tooltip">Applique les paramètres pré-configurés (liste d'obstacles standards et seuils optimisés).</span></span>
+                    </label>
+                    <label class="radio-option">
+                        <input type="radio" name="mode-detection" value="Personnalisé" onchange="basculerDetection()">
+                        Personnalisé
+                        <span class="info-bubble">?<span class="info-tooltip tooltip-wide">Permet de choisir précisément les types d'intrusion à détecter en combinant deux modèles complémentaires (Liste prédéfinie + recherche par mots-clés. Les détections des deux modèles sont combinées lors de l'analyse).</span></span>
+                    </label>
+                </div>
+
+                <!-- Fenêtres d'objets visibles directement après Paramètres de détection -->
+                <div class="sub-box" id="detection_personnalisee_box" style="display: flex; flex-direction: column; align-items: stretch; margin-top: 10px;">
+                    
+                    <!-- Fenêtre 1: Recherche par objets prédéfinis (YOLO26-COCO) -->
+                    <div class="model-subcard">
+                        <div class="model-title">
+                            <span>Objets prédéfinis à détecter (YOLO26-COCO)</span>
+                            <span class="info-bubble">?<span class="info-tooltip">Sélectionnez les types d'obstacles à repérer parmi la liste ci-dessous.</span></span>
+                        </div>
+                        
+                        <div class="custom-select" id="yolo26-dropdown">
+                            <div class="select-selected" id="yolo26-trigger">
+                                <span id="yolo26-selected-text">Sélectionner les classes...</span>
+                                <span>▼</span>
+                            </div>
+                            <div class="select-items" id="yolo26-list"></div>
+                        </div>
+
+                        <div class="model-conf-row">
+                            <div class="label-with-info">
+                                <label for="input-confiance-yolo26">Seuil de confiance :</label>
+                                <span class="info-bubble">?<span class="info-tooltip">Niveau de certitude minimum exigé afin de valider une détection (60 % par défaut).</span></span>
+                            </div>
+                            <div class="percent-group">
+                                <input type="number" id="input-confiance-yolo26" class="number-input" min="0" max="100" value="60">
+                                <span>%</span>
+                            </div>
+                        </div>
                     </div>
+
+                    <!-- Fenêtre 2: Recherche d'objets par mots-clés (YOLOE) -->
+                    <div class="model-subcard">
+                        <div class="model-title">
+                            <span>Objets supplémentaires par mots-clés (YOLOE)</span>
+                            <span class="info-bubble">?<span class="info-tooltip">Ajoutez des objets spécifiques dans la liste en saisissant leurs noms en anglais (ex. : motorbike, wooden box, rock)</span></span>
+                        </div>
+                        
+                        <div class="yoloe-keywords-row">
+                            <div class="input-mot-group">
+                                <input type="text" id="input-mot" placeholder="Ajouter un objet (ex. rock, pylon)...">
+                                <button type="button" id="btn-ajouter-mot" onclick="ajouterMot()">+</button>
+                            </div>
+                            <div id="liste-mots"></div>
+                        </div>
+
+                        <div class="model-conf-row">
+                            <div class="label-with-info">
+                                <label for="input-confiance-yoloe">Seuil de confiance :</label>
+                                <span class="info-bubble">?<span class="info-tooltip">Niveau de certitude minimum exigé afin de valider une détection (40 % par défaut).</span></span>
+                            </div>
+                            <div class="percent-group">
+                                <input type="number" id="input-confiance-yoloe" class="number-input" min="0" max="100" value="40">
+                                <span>%</span>
+                            </div>
+                        </div>
+                    </div>
+
                 </div>
             </div>
 
-            <!-- Bloc doublé: Compression (60% par défaut) et Confidence threshold (95% par défaut) -->
-            <div class="double-row">
-                <div class="half-card">
-                    <label for="input-compression">Image compression:</label>
-                    <div class="percent-group">
-                        <input type="number" id="input-compression" class="number-input" min="0" max="100" value="60">
-                        <span>%</span>
-                    </div>
-                </div>
-
-                <div class="half-card">
-                    <label for="input-confiance">Confidence threshold:</label>
-                    <div class="percent-group">
-                        <input type="number" id="input-confiance" class="number-input" min="0" max="100" value="95">
-                        <span>%</span>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Section Profondeur d'analyse (Cases à cocher) -->
+            <!-- Liste repliable des modules et étapes du pipeline à exécuter -->
             <div class="param-card" id="section_options_analyse">
-                <div class="card-header" style="margin-bottom: 8px;">
-                    <span class="titre">Analysis modules & depth:</span>
-                </div>
-
-                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px 16px; font-size: 0.92em;">
-                    <div>
-                        <label style="font-weight: 600; display: block;">
-                            <input type="checkbox" id="chk-rails" checked> Rail detection
-                        </label>
-                        <div style="padding-left: 18px; margin-top: 3px; display: flex; gap: 10px; font-size: 0.92em;">
-                            <label><input type="checkbox" id="chk-rails-yolo" checked> YOLO</label>
-                            <label><input type="checkbox" id="chk-rails-deeplab" checked> DeepLabV3+</label>
+                <details id="details-pipeline-modules">
+                    <summary style="cursor: pointer; list-style: none; display: flex; align-items: center; justify-content: space-between; user-select: none;">
+                        <div class="label-with-info">
+                            <span class="titre">Modules & étapes du pipeline :</span>
+                            <span class="info-bubble" onclick="event.preventDefault();">?<span class="info-tooltip">Dépliez cette liste pour activer ou désactiver individuellement chaque étape de l'analyse (rails, objets, segmentation, profondeur 3D, gabarit 2D sol, évolution temporelle, vidéo MP4).</span></span>
                         </div>
-                    </div>
+                        <span id="pipeline-summary-badge" style="font-size: 0.88em; opacity: 0.85;">Tout activé (14/14) ▼</span>
+                    </summary>
 
-                    <div>
-                        <label style="font-weight: 600; display: block;">
-                            <input type="checkbox" id="chk-objets" checked> Object detection
+                    <div class="sub-box" id="pipeline_modules_box" style="display: flex; flex-direction: column; align-items: stretch; margin-top: 10px;">
+                        <label class="radio-option" style="justify-content: space-between;">
+                            <span><input type="checkbox" id="chk-rails" checked> Détection des rails</span>
+                            <span style="display: inline-flex; gap: 10px; font-size: 0.9em;">
+                                <label><input type="checkbox" id="chk-rails-yolo" checked> YOLO</label>
+                                <label><input type="checkbox" id="chk-rails-deeplab" checked> DeepLabV3+</label>
+                            </span>
                         </label>
-                        <div style="padding-left: 18px; margin-top: 3px; display: flex; gap: 10px; font-size: 0.92em;">
-                            <label><input type="checkbox" id="chk-yoloe" checked> Extended open-vocab (YOLOE)</label>
-                        </div>
-                    </div>
 
-                    <div>
-                        <label style="font-weight: 600; display: block;">
-                            <input type="checkbox" id="chk-segformer" checked> Scene segmentation
+                        <label class="radio-option" style="justify-content: space-between;">
+                            <span><input type="checkbox" id="chk-objets" checked> Détection d'objets</span>
+                            <span style="font-size: 0.9em;">
+                                <label><input type="checkbox" id="chk-yoloe" checked> Vocabulaire ouvert (YOLOE)</label>
+                            </span>
                         </label>
-                        <div style="padding-left: 18px; margin-top: 3px; display: flex; flex-wrap: wrap; gap: 8px; font-size: 0.92em;">
-                            <label><input type="checkbox" id="chk-veg" checked> Vegetation</label>
-                            <label><input type="checkbox" id="chk-hab" checked> Buildings</label>
-                            <label><input type="checkbox" id="chk-infra" checked> Infra</label>
-                        </div>
-                    </div>
 
-                    <div style="display: flex; flex-direction: column; gap: 4px;">
-                        <label style="font-weight: 600;">
-                            <input type="checkbox" id="chk-cartes-prof" checked> Depth maps (Depth Anything V2)
+                        <label class="radio-option" style="justify-content: space-between; flex-wrap: wrap; gap: 6px;">
+                            <span><input type="checkbox" id="chk-segformer" checked> Segmentation de scène (SegFormer)</span>
+                            <span style="display: inline-flex; gap: 8px; font-size: 0.9em;">
+                                <label><input type="checkbox" id="chk-veg" checked> Végétation</label>
+                                <label><input type="checkbox" id="chk-hab" checked> Habitations</label>
+                                <label><input type="checkbox" id="chk-infra" checked> Infra</label>
+                            </span>
                         </label>
-                        <label style="font-weight: 600;">
-                            <input type="checkbox" id="chk-3d" checked> 3D Depth mode (uncheck = 2D only)
+
+                        <label class="radio-option">
+                            <input type="checkbox" id="chk-cartes-prof" checked>
+                            Cartes de profondeur (Depth Anything V2)
                         </label>
-                        <label style="font-weight: 600;">
-                            <input type="checkbox" id="chk-gabarit-2d" checked> 2D ground gauge (Gabarit 2D)
+
+                        <label class="radio-option">
+                            <input type="checkbox" id="chk-3d" checked>
+                            Mode profondeur 3D (décocher = mode 2D uniquement)
                         </label>
-                        <label style="font-weight: 600;">
-                            <input type="checkbox" id="chk-evolution" checked> Temporal evolution analysis
+
+                        <label class="radio-option">
+                            <input type="checkbox" id="chk-gabarit-2d" checked>
+                            Gabarit 2D au niveau du sol
                         </label>
-                        <label style="font-weight: 600;">
-                            <input type="checkbox" id="chk-video" checked> Generate final MP4 video
+
+                        <label class="radio-option">
+                            <input type="checkbox" id="chk-evolution" checked>
+                            Analyse de l'évolution temporelle
+                        </label>
+
+                        <label class="radio-option">
+                            <input type="checkbox" id="chk-video" checked>
+                            Générer la vidéo finale annotée (.mp4)
                         </label>
                     </div>
-                </div>
+                </details>
             </div>
 
         </div>
@@ -229,15 +329,24 @@
     <!-- 2 boutons en bas: Ajouter à la liste / Lancer l'analyse -->
     <div class="footer-actions">
         <div class="buttons-row">
-            <button type="button" id="btn_ajouter_liste" class="action-btn" onclick="envoyerVideo()">Add video to list</button>
-            <button type="button" id="btn_lancer_analyse" class="action-btn" onclick="lancerAnalyse()">Start analysis (0)</button>
+            <button type="button" id="btn_ajouter_liste" class="action-btn" onclick="envoyerVideo()">Ajouter la vidéo à la liste</button>
+            <button type="button" id="btn_lancer_analyse" class="action-btn" onclick="lancerAnalyse()">Lancer l'analyse (0)</button>
         </div>
 
         <div id="info"></div>
 
+        <!-- Fenêtre affichant le chemin complet du dossier output généré -->
+        <div id="output-box">
+            <strong>Chemin complet du dossier de sortie :</strong>
+            <div class="output-path-row">
+                <input type="text" id="output-path-input" readonly>
+                <button type="button" id="btn-copy-output" onclick="copierCheminOutput()">Copier</button>
+            </div>
+        </div>
+
         <!-- Récapitulatif visuel des vidéos ajoutées dans la liste -->
         <div id="queue-box">
-            <strong>Videos saved in queue:</strong>
+            <strong>Vidéos enregistrées dans la file d'attente :</strong>
             <ul id="queue-list"></ul>
         </div>
     </div>
