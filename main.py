@@ -5,6 +5,7 @@ Regroupe tous les outputs intermédiaires dans <run>/intermediaires/ et chronom�
 (y compris la subdivision Profondeur / Gabarit 3D / Gabarit 2D sol / SIG & Dashboard).
 """
 import argparse
+import csv
 import datetime
 import importlib.machinery
 import importlib.util
@@ -34,6 +35,8 @@ FICHIER_DONNEES = DEPOT / "donnees.json"
 
 REGLAGES = {
     "video": r"video/03383_Vides of track 1_MOV_0071_20170102ok.avi",
+    "dossier_resultats": None,
+    "nom_dossier_output": None,
     "modele_rails": r"runs/semantic/train/weights/best.pt",
     "checkpoint_rails_deeplab": r"models/rails_ego_tsv.pt",
     "conf_rails": 0.6,
@@ -67,7 +70,7 @@ REGLAGES = {
     "modele_seg_instances": r"models/yolo26s-seg.pt",
     "modele_seg_dechets": r"models/dechets.pt",
 
-    "ecartement_mm": 1435.0,
+    "ecartement_mm": None,
     "vitesse_kmh": 30.0,
     "pk_depart_km": 10.0,
     "profil_gabarit": None,
@@ -86,6 +89,34 @@ REGLAGES = {
 
 RESULTATS = DEPOT / "resultats_main"
 ATTENDU_APP = ["traiter_donnees", "exporter_png_rectiligne"]
+
+
+def resoudre_ecartement_par_pays(pays_iso3):
+    """Déduit automatiquement l'écartement nominal (en mm) depuis standard_ferroviaire_Afrique.csv."""
+    if not pays_iso3:
+        return 1435.0
+    code = str(pays_iso3).strip().upper()
+    if code == "BEL":
+        return 1435.0
+
+    chemin_csv = DEPOT / "standard_ferroviaire_Afrique.csv"
+    if not chemin_csv.is_file():
+        return 1435.0
+
+    try:
+        with open(chemin_csv, mode="r", encoding="utf-8-sig") as f:
+            sep = ";" if ";" in f.readline() else ","
+            f.seek(0)
+            lecteur = csv.reader(f, delimiter=sep)
+            next(lecteur, None)
+            for ligne in lecteur:
+                if len(ligne) >= 5 and ligne[1].strip().upper() == code:
+                    mm_str = ligne[4].strip()
+                    if mm_str:
+                        return float(mm_str)
+    except Exception as exc:
+        print(f"[AVERTISSEMENT] Lecture CSV standards impossible pour {code} : {exc}")
+    return 1435.0
 
 
 def charger_donnees_config():
@@ -357,7 +388,7 @@ def generer_listing_outputs(dossier_run, dossier_inter, temps_etapes, segformer_
         "=" * 78,
         f"LISTING DES ÉTAPES, TEMPS DE CALCUL & OUTPUTS — {dossier_run.name}",
         f"Date : {datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')} | Durée totale : {duree_s:.2f} s",
-        f"Profondeur : {'ACTIF' if prof_actif else 'DÉSACTIVÉ'} | Gabarit 2D (sol) : {'ACTIF' if gab_2d_actif else 'DÉSACTIVÉ'} | Vidéo MP4 : {'ACTIF' if video_actif else 'DÉSACTIVÉ'} | Pays : {REGLAGES.get('pays') or 'AUTO'}",
+        f"Profondeur : {'ACTIF' if prof_actif else 'DÉSACTIVÉ'} | Gabarit 2D (sol) : {'ACTIF' if gab_2d_actif else 'DÉSACTIVÉ'} | Vidéo MP4 : {'ACTIF' if video_actif else 'DÉSACTIVÉ'} | Pays : {REGLAGES.get('pays') or 'AUTO'} | Écartement : {REGLAGES.get('ecartement_mm')} mm",
         f"Dossier centralisé des intermédiaires : {dossier_inter}",
         "=" * 78,
         "\n[CHRONOMÉTRAGE PAR ÉTAPE]",
@@ -394,10 +425,13 @@ def main():
     parser.add_argument("--rails", help="Chemin optionnel d'un CSV de rails pré-calculé")
     parser.add_argument("--gps", help="Chemin optionnel du CSV GPS de la vidéo (sans lui : pas de carte ni de shapefiles)")
     parser.add_argument("--pays", help="Code ISO3 du pays (ex: NGA, ZAF, MAR, KEN, COD)")
+    parser.add_argument("--ecartement", type=float, help="Écartement des rails en mm (prioritaire sur --pays)")
     parser.add_argument("--modele-rails", help="Chemin vers les poids YOLO de segmentation des rails (best.pt)")
     parser.add_argument("--deeplab-rails", help="Chemin vers les poids DeepLabV3+ des rails (rails_ego_tsv.pt)")
     parser.add_argument("--max-images", type=int, help="Limiter aux N premières frames")
-    parser.add_argument("--nom", help="Nom du dossier de résultats")
+    parser.add_argument("--nom", help="Nom de base de l'analyse")
+    parser.add_argument("--dossier-output", help="Dossier parent de destination des résultats")
+    parser.add_argument("--nom-dossier-output", help="Nom exact du sous-dossier de sortie à créer")
     parser.add_argument("--no-gabarit-2d", action="store_true", help="Désactiver le gabarit 2D au sol")
     parser.add_argument("--no-profondeur", action="store_true", help="Désactiver le calcul Depth Anything V2")
     parser.add_argument("--no-video", action="store_true", help="Ne pas générer la vidéo finale MP4")
@@ -405,14 +439,19 @@ def main():
 
     if a.video:
         REGLAGES["video"] = a.video
-        # Le GPS éventuellement présent dans donnees.json appartient à la vidéo précédente
+        # Le GPS et le nom de dossier éventuellement présents dans donnees.json appartiennent à la vidéo précédente
         REGLAGES["gps_csv"] = None
+        REGLAGES["nom_dossier_output"] = None
     if a.rails:
         REGLAGES["rails_csv"] = a.rails
     if a.gps:
         REGLAGES["gps_csv"] = a.gps
     if a.pays:
         REGLAGES["pays"] = a.pays.upper()
+        # L'écartement de donnees.json correspond à l'ancien pays : il sera redéduit du nouveau
+        REGLAGES["ecartement_mm"] = None
+    if a.ecartement is not None:
+        REGLAGES["ecartement_mm"] = float(a.ecartement)
     if a.modele_rails:
         REGLAGES["modele_rails"] = a.modele_rails
     if a.deeplab_rails:
@@ -421,12 +460,21 @@ def main():
         REGLAGES["max_images"] = a.max_images
     if a.nom:
         REGLAGES["nom_analyse"] = a.nom
+    if a.dossier_output:
+        REGLAGES["dossier_resultats"] = a.dossier_output
+    if a.nom_dossier_output:
+        REGLAGES["nom_dossier_output"] = a.nom_dossier_output
     if a.no_gabarit_2d:
         REGLAGES["gabarit_2d_sol"] = False
     if a.no_profondeur:
         REGLAGES["cartes_profondeur"] = False
     if a.no_video:
         REGLAGES["generer_video"] = False
+
+    # Résolution automatique de l'écartement selon le pays si non explicitement fourni
+    if REGLAGES.get("ecartement_mm") is None:
+        REGLAGES["ecartement_mm"] = resoudre_ecartement_par_pays(REGLAGES.get("pays"))
+        print(f"[CONFIG] Écartement déduit automatiquement ({REGLAGES.get('pays') or 'UIC défaut'}) : {REGLAGES['ecartement_mm']} mm")
 
     debut_global = time.perf_counter()
     temps_etapes = []
@@ -470,15 +518,25 @@ def main():
     nom_base = unicodedata.normalize("NFKD", REGLAGES["nom_analyse"] or video.stem)
     nom_base = re.sub(r"[^A-Za-z0-9.\-]+", "_", nom_base.encode("ascii", "ignore").decode()).strip("_")
 
+    nom_dossier_perso = REGLAGES.get("nom_dossier_output")
     conserver = REGLAGES.get("conserver_historique", True) and REGLAGES.get("evolution_temporelle", True)
-    if conserver:
+
+    if nom_dossier_perso:
+        nom_clean_perso = unicodedata.normalize("NFKD", str(nom_dossier_perso))
+        nom_run = re.sub(r"[^A-Za-z0-9._\-]+", "_", nom_clean_perso.encode("ascii", "ignore").decode()).strip("_") or nom_base
+    elif conserver:
         horodatage = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
         nom_run = f"{nom_base}_{horodatage}"
     else:
         nom_run = nom_base
 
-    dossier_run = RESULTATS / nom_run
-    if not conserver:
+    base_resultats = (
+        chemin_depot(REGLAGES["dossier_resultats"])
+        if REGLAGES.get("dossier_resultats")
+        else RESULTATS
+    )
+    dossier_run = base_resultats / nom_run
+    if not conserver or nom_dossier_perso:
         for ancien in ["output", "output_profondeur", "sorties_analyse", "sorties_analyse_profondeur", "intermediaires"]:
             shutil.rmtree(dossier_run / ancien, ignore_errors=True)
     dossier_run.mkdir(parents=True, exist_ok=True)

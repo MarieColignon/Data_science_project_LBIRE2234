@@ -23,3 +23,7 @@ mobileclip*.ts
 # donnees.json est réécrit par app.py à chaque analyse (chemins propres à chaque PC)
 donnees.json
 .vscode/
+
+# --- Poids des modèles optionnels (DeepLabV3+ rails, déchets, silhouettes) ---
+# rails_ego_tsv.pt dépasse la limite de 100 Mo de GitHub : à partager hors du dépôt
+models/
