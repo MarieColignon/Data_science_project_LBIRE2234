@@ -29,7 +29,6 @@ import re
 from pathlib import Path
 
 import cv2
-import numpy as np
 
 VIDEO_EXT = {".avi", ".mp4", ".mov", ".mkv", ".mpg", ".mpeg", ".wmv"}
 
@@ -159,8 +158,9 @@ def main():
     h0 = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
 
     print(f"Frames dans la vidéo : {total if total > 0 else 'inconnu'} | {fps:.2f} fps | format natif : {w0}x{h0}")
-
-      # --- Choix des frames à garder ---
+    
+    
+    # --- Choix des frames à garder ---
     last = total - 1 if total > 0 else None
     n_expected = math.ceil(total / args.step) if total > 0 else 10 ** 4
     mode = f"1 frame sur {args.step}"
