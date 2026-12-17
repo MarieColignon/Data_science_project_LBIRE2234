@@ -38,3 +38,14 @@ structurées comme suit:
     "compression": 0.6,                                 # float : pourcentage divisé par 100 (ex. 60% -> 0.6)
     "degre_confiance": 0.95                             # float : pourcentage divisé par 100 (ex. 95% -> 0.95)
 }
+
+MODÈLES ET ENTRAÎNEMENT:
+Modèles entraînés par l'équipe (scripts d'entraînement dans "training/", voir training/README.md):
+- runs/semantic/train/weights/best.pt -> YOLO26n-sem, segmentation des rails (versionné dans le dépôt)
+- models/rails_ego_tsv.pt             -> DeepLabV3+ ResNet50, couloir entre les rails (107 Mo, hors GitHub : limite de 100 Mo)
+- models/dechets.pt                   -> YOLO26n-seg à une classe "dechet", adapté sur TACO
+Modèles pré-entraînés utilisés tels quels (aucun entraînement):
+- yolo26m.pt, yoloe-26m-seg.pt (+ mobileclip2_b.ts) -> Ultralytics, téléchargés automatiquement au premier lancement
+- models/yolo26s-seg.pt                             -> Ultralytics (COCO), silhouettes des objets
+- Depth-Anything-V2-Small et SegFormer-b5 (ADE20K)  -> Hugging Face, téléchargés automatiquement
+Le dossier "models/" n'est pas versionné : y placer les poids avant de lancer la pipeline.
