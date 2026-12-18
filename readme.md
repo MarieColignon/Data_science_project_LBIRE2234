@@ -144,5 +144,6 @@ Modèles pré-entraînés utilisés tels quels (aucun entraînement) :
 
 Le dossier `models/` n'est pas versionné : y placer les poids avant de lancer la pipeline. Les poids se trouvent dans le release suivant :
 https://github.com/MarieColignon/Data_science_project_LBIRE2234/releases/tag/v1.0
+
 Sans `rails_ego_tsv.pt`, seule la détection YOLO des rails est utilisée ; sans `yolo26s-seg.pt` et
 `dechets.pt`, le gabarit 2D au sol utilise les masques SegFormer.
