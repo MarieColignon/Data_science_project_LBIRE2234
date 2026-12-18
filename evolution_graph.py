@@ -1,7 +1,12 @@
 # -*- coding: utf-8 -*-
 """
 MODULE GRAPHIQUE : ÉVOLUTION TEMPORELLE DES OBSTACLES (RAPPROCHEMENT / ÉLOIGNEMENT)
-Ignore automatiquement les objets détectés sur une seule frame (len < 2).
+==================================================================================
+À partir des objets suivis par analysis_3d.py : distance (Z) et écart latéral (X) de chaque objet
+en fonction du temps vidéo, et bilan « se rapproche / s'éloigne ».
+- generer_bloc_html_evolution_objets() : onglet 4 du rapport report_3d.py ;
+- generer_graphe_evolution_objets()    : output/evolution_objets_3d.html et bilan_rapprochement_objets.csv.
+Ignore automatiquement les objets détectés sur une seule image.
 """
 
 import json

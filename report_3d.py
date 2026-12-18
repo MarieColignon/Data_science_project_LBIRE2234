@@ -6,6 +6,8 @@ MODULE DE GÉNÉRATION DU RAPPORT HTML UNIFIÉ 3D (4 ONGLETS + LEAFLET + ÉVOLUT
   - Onglet 2 : Rapport d'Incidents 3D (KPIs + Cartes détaillées des intrusions)
   - Onglet 3 : Carte Leaflet (Tuiles OSM sombres nettes + Frontière pays en rouge + Import SHP/ZIP)
   - Onglet 4 : Évolution Temporelle des Objets 3D (via generer_bloc_html_evolution_objets)
+Carte : les images sont placées à leur position recalée sur OSM, sinon à leur position GPS à leur
+instant réel ; sans GPS, tracé local schématique. Positions « estimées » signalées comme telles.
 """
 
 import os

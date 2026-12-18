@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 """
-rails_yolo.py : Détection sémantique des rails et extraction de l'axe par splines cubiques.
+rails_yolo.py : détection sémantique des rails (YOLO26n-sem, runs/semantic/train/weights/best.pt)
+et extraction de l'axe de chaque rail par splines cubiques. Appelé par rails_fusion.py ; peut
+enregistrer un rendu par image (rendus_rails/).
 """
 
 from concurrent.futures import ThreadPoolExecutor

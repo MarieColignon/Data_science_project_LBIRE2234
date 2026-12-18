@@ -1,6 +1,15 @@
 # -*- coding: utf-8 -*-
 """
-MODULE D'EXPORTATION SIG (SHAPEFILES) POUR LE PIPELINE 3D
+MODULE D'EXPORTATION SIG (SHAPEFILES), modes 3D et 2D
+====================================================
+À partir du CSV GPS (formats A et B, lu par utils.lire_gps_csv) et des résultats de l'analyse :
+    shapefiles/trace_train_points_3d.shp   tous les points GPS ; ceux rattachés à une image portent
+                                           son PK, sa distance et son statut d'intrusion
+    shapefiles/trace_train_ligne_3d.shp    la trace du train
+    shapefiles/intrusions_points_3d.shp    les points en intrusion ou en alerte
+    shapefiles_train_et_intrusions_3d.zip  les shapefiles ci-dessus
+Chaque image est rattachée au point GPS le plus proche de son instant réel (écart max
+TOLERANCE_APPARIEMENT_S). Les points sont aux positions GPS brutes (non recalées sur OSM).
 """
 
 import os

@@ -1,6 +1,15 @@
 # -*- coding: utf-8 -*-
 """
-PIPELINE PRINCIPAL : ANALYSE GABARIT FERROVIAIRE, DÉTECTION, TRACKING & EXPORT SIG (SHP)
+ANALYSE 2D : gabarit, détection et suivi, sans profondeur.
+==============================================================================================
+Appelé par main.py via traiter_donnees(). Même logique de position que le mode 3D : instant réel
+de chaque image (frames_info.csv), distance, PK et vitesse mesurés sur la trace GPS si
+CHEMIN_GPS_CSV est réglé par main.py, sinon estimés à vitesse constante (fonctions de utils.py).
+
+Sorties : sorties_analyse/resultat_*.jpg (images annotées), output/rapport_unifie.html (report_2d.py),
+output/details_index_par_gabarit.csv, output/trajectoires_objets_tracking.csv. Les shapefiles GPS
+sont exportés par main.py (shapefile_export.py).
+Plusieurs fonctions (tri_naturel, extraire_points_rail...) sont aussi utilisées par analysis_3d.py.
 """
 
 import os

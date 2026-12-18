@@ -1,3 +1,8 @@
+"""
+Installe les paquets de la pipeline qui manquent dans l'environnement Python courant.
+Lancement : python requirements.py (alternative à pip install -r requirements.txt).
+"""
+
 # Installer les librairies
 import importlib.util
 import subprocess

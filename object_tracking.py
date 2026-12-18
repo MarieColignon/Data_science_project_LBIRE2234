@@ -1,13 +1,15 @@
 # -*- coding: utf-8 -*-
 """
-MODULE 3 - SUIVI DYNAMIQUE DES OBJETS (Optical Flow Lucas-Kanade)
-=================================================================
-Module autonome et réutilisable depuis `analysis_2d.py` ou tout autre script externe.
+SUIVI DYNAMIQUE DES OBJETS (flux optique Lucas-Kanade)
+=====================================================
+Utilisé par analysis_3d.py et analysis_2d.py pour suivre les objets d'une image à la suivante.
 Supporte :
   - L'initialisation depuis des détections standard [{"label", "score", "bbox"}, ...]
   - L'initialisation directe depuis des labels YOLO (.txt) normalisés (xc, yc, bw, bh)
   - L'assignation d'identifiants uniques persistants (`id`) sur chaque piste
-  - Le suivi inter-frames par flux optique pyramidal Lucas-Kanade avec filtre Forward-Backward
+  - Le suivi inter-images par flux optique pyramidal Lucas-Kanade avec filtre Forward-Backward
+La vitesse propre des objets suivis est calculée par utils.vitesse_objet_ms (avance réelle du
+train et durée réelle entre les deux images).
 """
 
 import cv2

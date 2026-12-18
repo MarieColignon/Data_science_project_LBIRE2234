@@ -1,9 +1,11 @@
 # -*- coding: utf-8 -*-
 """
-MODULE DE GÉNÉRATION DU RAPPORT HTML UNIFIÉ (2 ONGLETS)
-=======================================================
+MODULE DE GÉNÉRATION DU RAPPORT HTML UNIFIÉ DU MODE 2D (2 ONGLETS)
+=================================================================
   - Onglet 1 : Moniteur Tracé Rectiligne (Canvas interactif + 3 Gabarits)
   - Onglet 2 : Rapport d'Incidents (KPIs + Cartes détaillées des intrusions)
+Chaque position affiche le PK, la distance et la vitesse ; la mention « estimée » apparaît quand
+il n'y avait pas de GPS (distance calculée à vitesse constante).
 """
 
 import os

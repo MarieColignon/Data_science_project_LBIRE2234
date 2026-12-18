@@ -1,6 +1,12 @@
 # -*- coding: utf-8 -*-
 """
 MODULE DE CALIBRATION 3D & ANALYSE SPATIALE DES GABARITS
+========================================================
+Utilisé par analysis_3d.py.
+- calibrer_scene_3d_sur_rails() : convertit la carte de profondeur relative (Depth Anything V2) en
+  mètres, en se calant sur l'écartement connu des rails (config.ECARTEMENT_RAILS_M) ;
+- analyser_masque_semantique_3d() : mesure l'intrusion d'un masque (végétation, infrastructure,
+  construction) dans le volume 3D des 3 gabarits (gabarit de la voie et zones de risque).
 """
 
 import numpy as np

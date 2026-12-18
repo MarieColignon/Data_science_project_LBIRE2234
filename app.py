@@ -1,4 +1,21 @@
 # -*- coding: utf-8 -*-
+"""
+INTERFACE WEB (Flask) : point d'entrée de la pipeline. Lancement : python app.py
+================================================================================
+Ouvre http://127.0.0.1:5000/LBIRE2234 (templates/index.html, static/script.js, static/style.css).
+
+- /stocker  : enregistre la vidéo et ses réglages dans la liste d'attente ; la vidéo, le CSV GPS
+              et le profil de gabarit sont copiés dans videos_stockees/. Le CSV GPS est vérifié
+              tout de suite (utils.lire_gps_csv) : un fichier qui n'est pas un GPS est refusé.
+- /analyser : pour chaque vidéo de la liste, la convertit à la résolution choisie (<nom>_proc.mp4),
+              écrit les réglages dans donnees.json puis exécute main.main() dans un fil séparé.
+- /statut   : avancement, lien vers le dernier rapport.
+- /resultats, /tuiles_osm, /frontiere : servent les rapports, les fonds de carte et la frontière
+              du pays (mis en cache dans tuiles_cache/).
+
+main.py est importé une seule fois : relancer app.py après toute modification du code.
+"""
+
 import csv
 import json
 import os

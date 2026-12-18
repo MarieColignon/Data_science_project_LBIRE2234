@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 """
-MODULE 2 - SEGMENTATION DE LA SCENE : VEGETATION, CONSTRUCTIONS, INFRASTRUCTURE
+SEGMENTATION DE LA SCÈNE (étape 3) : VÉGÉTATION, CONSTRUCTIONS, INFRASTRUCTURE (SegFormer-B5, ADE20K)
+Sorties par image (intermediaires/04_segmentation_scene/ avec main.py) : masks_vegetation/,
+masks_infrastructure/, masks_constructions/, zones/ et zones.csv. Lus par analysis_3d.py / analysis_2d.py.
 Optimisé : Batching GPU, FP16 (autocast), fusion des groupes avant redimensionnement et I/O asynchrone.
 """
 

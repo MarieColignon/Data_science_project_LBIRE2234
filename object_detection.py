@@ -1,4 +1,21 @@
 # -*- coding: utf-8 -*-
+"""
+DÉTECTION DES OBJETS (étape 2) : YOLO26 (classes COCO) + YOLOE-26 (mots-clés libres).
+====================================================================================
+Écrit un fichier de labels YOLO par image (classes COCO, puis classes YOLOE à partir de 100) :
+    labels/frame_0000.txt        classe xc yc l h (normalisés 0-1)
+    labels_conf/frame_0000.txt   idem + score de confiance
+    classes.txt                  correspondance numéro -> nom (lue par object_classes.py)
+    detection_params.json        modèles, classes, mots-clés et seuils utilisés
+
+Utilisation :
+    python object_detection.py --dataset nom              # images de datasets/nom/images/
+    python object_detection.py --images-dir D --out-dir S # chemins complets (utilisé par main.py :
+                                                          # 01_extraction_video -> 03_detections_objets)
+Options : --classes (COCO), --extra (mots-clés YOLOE) ou --no-extra, --conf, --conf-extra, --imgsz.
+Calcul sur GPU CUDA (FP16) ou Apple MPS si disponible, sinon CPU.
+"""
+
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json

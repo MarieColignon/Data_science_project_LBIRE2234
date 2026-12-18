@@ -1,6 +1,9 @@
 # -*- coding: utf-8 -*-
 """
-MODULE D'EXPORTATION : TRACÉ PNG RECTILIGNE
+MODULE D'EXPORTATION : TRACÉ PNG RECTILIGNE (output/trace_rectiligne.png)
+La voie est dessinée comme une ligne droite : une case par image, colorée selon le statut
+(intrusion, alerte, dégagé), avec PK, instant et distance.
+Appelé par main.py pour les modes 2D et 3D.
 """
 
 import os

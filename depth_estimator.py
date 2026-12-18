@@ -2,9 +2,9 @@
 """
 MODULE CARTE DE PROFONDEUR (Depth Anything V2)
 ==============================================
-Extrait de `PARTIE PRÉTRAITEMENT VIDÉO.py`.
-Calcule une carte de profondeur/disparité relative (float32, HxW) pour chaque image
-et peut la sauvegarder en fichier .npy (valeurs brutes) et/ou .png (visualisation colorisée).
+Utilisé par analysis_3d.py (étape 4a). Calcule une carte de profondeur/disparité relative
+(float32, HxW) pour chaque image ; analysis_3d.py l'enregistre dans intermediaires/05_profondeur/
+(.npy valeurs brutes, .jpg visualisation) et la calibre en mètres sur l'écartement des rails.
 
 Usage autonome :
     from depth_estimator import DepthEstimator

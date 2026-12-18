@@ -1,17 +1,19 @@
 """
-PRÉ-TRAITEMENT : découpe une vidéo en frames (images). Par défaut : 1 frame sur 6 est gardée et
-les images gardent le format (résolution) d'origine de la vidéo, c'est-à-dire le plus élevé disponible. 
-Une résolution plus faible peut être demandée avec --size (jamais d'agrandissement).
+PRÉ-TRAITEMENT (étape 1) : découpe une vidéo en images. Lancé seul, garde par défaut 1 image sur 6 ;
+main.py garde par défaut 1 image par seconde de vidéo (ou le pas 1/N choisi dans l'interface).
+Les images gardent la résolution d'origine (une résolution plus faible peut être demandée avec --size,
+jamais d'agrandissement).
 
-Sorties :
-    images/frame_0000.jpg         les frames
-    frames_info.csv               pour chaque frame : numéro dans la vidéo d'origine et instant (s)
+Sorties (dans datasets/<--out>/, ou dans --out-dir : main.py utilise intermediaires/01_extraction_video/) :
+    images/frame_0000.jpg         les images
+    frames_info.csv               pour chaque image : numéro dans la vidéo d'origine et instant réel (s),
+                                  utilisé ensuite pour dater les images et les placer sur la trace GPS
     extraction.json               vidéo source, pas, résolutions, format d'image
 
 Utilisation :
-    pip install opencv-python
-    # 1er .avi du dossier video, 1 frame sur 6 : python frame_extraction.py                                                        
-    # autre vidéo (.avi), 1 frame sur 3, réduit à 1280x720 max, images PNG :
+    # 1re vidéo du dossier video/, 1 image sur 6 :
+    python frame_extraction.py
+    # autre vidéo, 1 image sur 3, réduite à 1280x720 max, images PNG :
     python frame_extraction.py --video 03676_9_SOS_0123_20170109ok.avi --out video2 --step 3 --size 1280x720 --ext png
 
 Formats nommés pour --size (taille maximale, le rapport largeur/hauteur est conservé) :

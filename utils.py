@@ -1,6 +1,14 @@
 # -*- coding: utf-8 -*-
 """
-FONCTIONS UTILITAIRES PARTAGÉES : lecture d'image, coordonnées GPS, lecture du fichier GPS.
+FONCTIONS UTILITAIRES PARTAGÉES
+==============================
+- Images      : lire_image (chemins avec accents sous Windows).
+- GPS         : dms_vers_decimal, chemin_gps_valide, lire_gps_csv (formats A et B, avec temps vidéo
+                et temps réel), resume_gps.
+- Distance    : distances_gps (distance cumulée le long de la trace, nettoyée), interpoler_trace_gps.
+- Position des images (modes 2D et 3D) : lire_temps_images, temps_image, charger_trace_distance,
+                position_image (distance, vitesse, position GPS : mesurées avec GPS, estimées sans),
+                vitesse_objet_ms (vitesse propre d'un objet suivi).
 """
 
 import math

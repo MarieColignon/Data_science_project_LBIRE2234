@@ -1,12 +1,13 @@
 # -*- coding: utf-8 -*-
 """
-rails_fusion.py : Fusion consensus entre le détecteur de rails YOLO (rails_yolo.py)
+rails_fusion.py (étape 1b) : fusion consensus entre le détecteur de rails YOLO (rails_yolo.py)
 et le détecteur de couloir DeepLabV3+ (rails_deeplab.py / RailDetector).
-Génère :
+Sans poids DeepLabV3+ (models/rails_ego_tsv.pt), seul le résultat YOLO est utilisé.
+Génère, dans le dossier du CSV de sortie (intermediaires/02_rails/ avec main.py) :
   - rails_1_yolo.csv
   - rails_2_deeplab.csv
-  - trajectoire_rails_auto.csv (fusion)
-  - comparaison_yolo_vs_deeplab.png (matrice de confusion + évolution frame par frame)
+  - trajectoire_rails_auto.csv (fusion, utilisée par l'analyse 2D/3D)
+  - comparaison_yolo_vs_deeplab.png (matrice de confusion + évolution image par image)
 """
 
 import os

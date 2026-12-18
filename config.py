@@ -6,6 +6,9 @@ main.py appelle appliquer_reglages() au début de chaque analyse avec les régla
 l'interface. Les modules lisent donc ces valeurs AU MOMENT DU CALCUL, sous la forme
 `config.NOM` : ne jamais écrire `from config import NOM`, qui figerait une copie de la
 valeur au chargement et ignorerait les réglages de l'analyse en cours.
+
+VITESSE_KMH et PK_DEPART_KM : le PK de départ sert toujours d'origine ; la vitesse ne sert qu'en
+l'absence de GPS (distance alors estimée). Avec un GPS, la distance est mesurée (utils.position_image).
 """
 
 import numpy as np

@@ -4,8 +4,9 @@ NOMS ET CATÉGORIES DES OBJETS DÉTECTÉS
 ======================================
 Les numéros de classe des labels YOLO dépendent des modèles utilisés par object_detection.py
 (numéros COCO pour YOLO26, 100+ pour les classes YOLOE). La correspondance numéro -> nom
-est donc lue dans le classes.txt qu'object_detection.py écrit dans chaque dataset, et la
-catégorie métier est déduite du nom, jamais du numéro.
+est donc lue dans le classes.txt qu'object_detection.py écrit à côté des labels
+(intermediaires/03_detections_objets/ avec main.py), et la catégorie métier (Personne, Voiture,
+Animal, Obstacle ou Autre) est déduite du nom, jamais du numéro.
 """
 
 import os

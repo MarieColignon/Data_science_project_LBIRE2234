@@ -1,13 +1,19 @@
 # -*- coding: utf-8 -*-
 """
-PIPELINE PRINCIPAL 3D (Depth Anything V2 + SegFormer-B5 + Rails + Gabarit 2D + SIG + Leaflet)
-===========================================================================================
-- Frames annotées (intermediaires/06_gabarit_2d_et_3d/frames_annotees_3d/ -> vidéo MP4) : propre, gabarit 3D rouge vif
-- Visuels intermédiaires (intermediaires/06_gabarit_2d_et_3d/visuels_gabarit_2d/) :
-  couloir 2D bleu-cyan translucide + encadrement mauve vif sur les objets/déchets du Gabarit 2D
-- Ordre SIG garanti : génération des Shapefiles (.shp) AVANT le Dashboard HTML Leaflet
-- CSV GPS : uniquement celui fourni avec la vidéo (CHEMIN_GPS_CSV, réglé par main.py)
-- Mesure précise des temps d'exécution par sous-module (`timings`)
+ANALYSE 3D (mode par défaut) : profondeur, gabarits, suivi des objets, SIG et rapport HTML.
+=========================================================================================
+Appelé par main.py via traiter_donnees(), dans le dossier de l'analyse. Pour chaque image :
+- profondeur Depth Anything V2 (depth_estimator.py), calibrée sur l'écartement des rails (geometry_3d.py) ;
+- intrusions dans le gabarit 3D et les zones de risque : objets, végétation, infrastructure ;
+- gabarit 2D au sol (ground_corridor.py) et suivi des objets entre images (object_tracking.py) ;
+- instant réel de l'image (frames_info.csv) ; distance, PK et vitesse MESURÉS sur la trace GPS si
+  CHEMIN_GPS_CSV est réglé par main.py, sinon ESTIMÉS à vitesse constante (utils.position_image).
+Puis, dans cet ordre : recalage OSM et shapefiles (si GPS), rapport HTML 3D (report_3d.py),
+graphe d'évolution (evolution_graph.py).
+
+Sorties : intermediaires/05_profondeur/, intermediaires/06_gabarit_2d_et_3d/ (frames_annotees_3d/,
+visuels_gabarit_2d/, frames_resultats_3d.csv, gabarit_2d.csv, trajectoires_objets_3d.csv) et output/.
+Temps de calcul par sous-étape dans res["timings"].
 """
 
 import os

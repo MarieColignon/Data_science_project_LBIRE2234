@@ -1,8 +1,18 @@
 # -*- coding: utf-8 -*-
 """
-main.py : Lanceur unique depuis une vidéo vierge jusqu'aux rapports 2D/3D et SIG.
-Regroupe tous les outputs intermédiaires dans <run>/intermediaires/ et chronomètre chaque étape
-(y compris la subdivision Profondeur / Gabarit 3D / Gabarit 2D sol / SIG & Dashboard).
+main.py : orchestrateur de la pipeline, de la vidéo brute jusqu'aux rapports, CSV et shapefiles.
+================================================================================================
+Lancé par app.py (réglages dans donnees.json) ou en ligne de commande :
+    python main.py --video video.avi --gps gps.csv --pays NGA [--max-images 20]
+
+Étapes : 1 extraction des images (frame_extraction.py) -> 1b rails (rails_fusion.py) ->
+2 objets (object_detection.py) -> 3 scène (scene_segmentation.py) -> 4 analyse 3D (analysis_3d.py :
+profondeur, gabarits, suivi, SIG, rapport HTML) ou 2D (analysis_2d.py) -> 5 vidéo annotée MP4.
+
+Chaque étape écrit directement dans <analyse>/intermediaires/ (01_extraction_video à
+06_gabarit_2d_et_3d) ou <analyse>/output/ ; listing.txt donne les temps de calcul et les fichiers
+produits, donnees_utilisees.json les réglages. Le CSV GPS est vérifié au départ : s'il est absent
+ou illisible, l'analyse se fait sans géolocalisation.
 """
 import argparse
 import csv
