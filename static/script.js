@@ -717,8 +717,8 @@ function envoyerVideo() {
     fetch('/stocker', { method: 'POST', body: formData })
         .then(res => res.json())
         .then(data => {
-            info.style.color = "#0066cc";
-            info.innerText = data.statut;
+            info.style.color = data.avertissement ? "#cc6600" : "#0066cc";
+            info.innerText = data.avertissement ? data.statut + "\n" + data.avertissement : data.statut;
             actualiserAffichageFileAttente(data.videos_en_attente);
 
             if (data.dossier_output) {

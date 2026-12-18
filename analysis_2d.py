@@ -16,12 +16,21 @@ from shapely.geometry import Polygon
 from object_classes import categoriser_classe, charger_noms_classes
 import config
 from object_tracking import DynamicObjectTracker
-from utils import lire_image
+from utils import (
+    charger_trace_distance,
+    chemin_gps_valide,
+    lire_image,
+    lire_temps_images,
+    position_image,
+    temps_image,
+    vitesse_objet_ms,
+)
 from straight_track_plot import exporter_png_rectiligne  # appelé par main.py sur le module d'analyse
 from report_2d import exporter_dashboard_unifie
 
 DOSSIER_SORTIE = "output"
 DOSSIER_ANALYSE_IMG = "sorties_analyse"
+CHEMIN_GPS_CSV = None   # CSV GPS de la vidéo, réglé par main.py (distance mesurée au lieu d'estimée)
 # Chemins relatifs au dossier courant : main.py s'y place (dossier du run) avant d'appeler traiter_donnees().
 
 
@@ -301,20 +310,36 @@ def traiter_donnees(
         for nom_g in noms_3_gabarits
     }
 
-    for i in range(nb_total):
-        sec = i
-        dist_m = sec * config.VITESSE_MS
-        pk_km = config.PK_DEPART_KM + (dist_m / 1000.0)
-        km_p = int(pk_km)
-        m_p = int(round((pk_km - km_p) * 1000.0))
-        pk_str = f"PK {km_p}+{m_p:03d}"
+    # Instant réel de chaque image (frames_info.csv) et distance mesurée sur le GPS s'il existe
+    temps_images = lire_temps_images(dossier_dataset)
+    if not temps_images:
+        print("[AVERTISSEMENT-2D] Temps réel des images introuvable (frames_info.csv) : 1 image = 1 seconde supposée.")
+    trace_gps = charger_trace_distance(chemin_gps_valide(CHEMIN_GPS_CSV), prefixe="[DISTANCE-2D]")
+    position_prec = None
 
+    for i in range(nb_total):
         if fichiers_img and i < len(fichiers_img):
             img_path = fichiers_img[i]
             nom_frame = os.path.splitext(os.path.basename(img_path))[0]
         else:
-            nom_frame = f"frame_{sec:04d}"
+            nom_frame = f"frame_{i:04d}"
             img_path = os.path.join(dir_images, f"{nom_frame}.jpg")
+
+        sec = temps_image(temps_images, nom_frame)
+        if sec is None:
+            sec = i
+        position = position_image(trace_gps, sec, config.VITESSE_MS)
+        dist_m = position["dist_m"]
+        # Entre l'image précédente et celle-ci : avance réelle du train et durée réelle
+        if position_prec is not None:
+            avance_train_m = dist_m - position_prec["dist_m"]
+            duree_images_s = position["temps_reel_s"] - position_prec["temps_reel_s"]
+        else:
+            avance_train_m, duree_images_s = config.VITESSE_MS, 1.0
+        pk_km = config.PK_DEPART_KM + (dist_m / 1000.0)
+        km_p = int(pk_km)
+        m_p = int(round((pk_km - km_p) * 1000.0))
+        pk_str = f"PK {km_p}+{m_p:03d}"
 
         txt_candidates = glob.glob(os.path.join(dir_labels, f"*{nom_frame}*.txt"))
         label_path = txt_candidates[0] if txt_candidates else os.path.join(dir_labels, f"{nom_frame}.txt")
@@ -555,11 +580,7 @@ def traiter_donnees(
                             cur["dy_px"] = opt_by_id[obj_id]["dy"]
                             cur["scale"] = opt_by_id[obj_id]["scale"]
 
-                        cur_X, cur_Z = cur["pos_3d"]
-                        prev_X, prev_Z = prev["pos_3d"]
-                        delta_X_reel = cur_X - prev_X
-                        delta_Z_reel = (cur_Z - prev_Z) + config.VITESSE_MS
-                        vitesse_reelle_ms = np.hypot(delta_X_reel, delta_Z_reel)
+                        vitesse_reelle_ms = vitesse_objet_ms(prev["pos_3d"], cur["pos_3d"], avance_train_m, duree_images_s)
                         cur["vitesse_reelle_kmh"] = vitesse_reelle_ms * 3.6
                         cur["est_en_mouvement"] = vitesse_reelle_ms >= config.SEUIL_VITESSE_MOUVEMENT_MS
 
@@ -681,6 +702,10 @@ def traiter_donnees(
             "frame_nom": nom_frame,
             "dist_m": round(dist_m, 1),
             "pk": pk_str,
+            "vitesse_kmh": round(position["vitesse_kmh"], 1),
+            "source_position": position["source"],
+            "lat_gps": position["lat_gps"],
+            "lon_gps": position["lon_gps"],
             "collision": collision,
             "zone_alerte": zone_alerte_max,
             "collision_type": label_col,
@@ -691,6 +716,7 @@ def traiter_donnees(
             "pct_vegetation": round(pct_vegetation_frame, 1),
             "img_path": img_annot_path
         })
+        position_prec = position
 
     if trajectoires_objets_log:
         chemin_csv_traj = os.path.join(DOSSIER_SORTIE, "trajectoires_objets_tracking.csv")

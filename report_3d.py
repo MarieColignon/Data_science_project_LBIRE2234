@@ -12,9 +12,9 @@ import os
 import glob
 import json
 import math
-import pandas as pd
+import numpy as np
 
-from utils import dms_vers_decimal
+from utils import lire_gps_csv
 
 try:
     from evolution_graph import generer_bloc_html_evolution_objets
@@ -155,8 +155,13 @@ def _preparer_donnees_leaflet(frames, chemin_gps_csv=None, dossier_sortie="outpu
         dist_max = max(float(f.get("dist_m", idx * 8.33)) for idx, f in enumerate(frames))
         for idx, f in enumerate(frames):
             dist_m = float(f.get("dist_m", idx * 8.33))
-            ratio = (dist_m / dist_max) if dist_max > 0 else (idx / max(1, len(frames) - 1))
-            lat, lon = _interpoler_sur_polyligne(polyligne_shp, ratio)
+            if f.get("lat_osm") is not None and f.get("lon_osm") is not None:
+                lat, lon = float(f["lat_osm"]), float(f["lon_osm"])
+            elif f.get("lat_gps") is not None and f.get("lon_gps") is not None:
+                lat, lon = float(f["lat_gps"]), float(f["lon_gps"])
+            else:
+                ratio = (dist_m / dist_max) if dist_max > 0 else (idx / max(1, len(frames) - 1))
+                lat, lon = _interpoler_sur_polyligne(polyligne_shp, ratio)
             points.append({
                 "idx": idx,
                 "sec": f.get("sec", idx),
@@ -194,35 +199,33 @@ def _preparer_donnees_leaflet(frames, chemin_gps_csv=None, dossier_sortie="outpu
 
     if not mode_geo and chemin_gps_csv and os.path.exists(chemin_gps_csv):
         try:
-            df_gps = pd.read_csv(chemin_gps_csv, sep=None, engine="python")
-        except Exception:
-            df_gps = pd.read_csv(chemin_gps_csv)
-        col_lat = next((c for c in df_gps.columns if "lat" in c.lower()), None)
-        col_lon = next((c for c in df_gps.columns if "lon" in c.lower()), None)
-        if col_lat and col_lon:
-            df_gps["lat_dec"] = df_gps[col_lat].apply(dms_vers_decimal)
-            df_gps["lon_dec"] = df_gps[col_lon].apply(dms_vers_decimal)
-            df_gps = df_gps.dropna(subset=["lat_dec", "lon_dec"]).reset_index(drop=True)
-            if len(df_gps) >= 2:
-                coords_uniques = set(zip(df_gps["lat_dec"].round(6), df_gps["lon_dec"].round(6)))
-                if len(coords_uniques) > 1:
-                    mode_geo = True
-                    polyligne_shp = list(zip(df_gps["lat_dec"].astype(float), df_gps["lon_dec"].astype(float)))
-                    for idx, f in enumerate(frames):
-                        row = df_gps.iloc[min(idx, len(df_gps) - 1)]
-                        points.append({
-                            "idx": idx,
-                            "sec": f.get("sec", idx),
-                            "frame_nom": f.get("frame_nom", ""),
-                            "pk": f.get("pk", ""),
-                            "dist_m": round(float(f.get("dist_m", 0.0)), 1),
-                            "lat": float(row["lat_dec"]),
-                            "lon": float(row["lon_dec"]),
-                            "collision": bool(f.get("collision", False)),
-                            "collision_type": f.get("collision_type", ""),
-                            "intrusion_pct": float(f.get("intrusion_pct", 0.0)),
-                            "img_path": f.get("img_path", ""),
-                        })
+            df_gps = lire_gps_csv(chemin_gps_csv)
+        except Exception as exc:
+            print(f"[AVERTISSEMENT-LEAFLET] GPS illisible : {exc}")
+            df_gps = None
+        if df_gps is not None:
+            coords_uniques = set(zip(df_gps["lat"].round(6), df_gps["lon"].round(6)))
+            if len(coords_uniques) > 1:
+                mode_geo = True
+                polyligne_shp = list(zip(df_gps["lat"].astype(float), df_gps["lon"].astype(float)))
+                # Position de chaque image : GPS interpolé à son instant réel dans la vidéo
+                temps_images = [float(f.get("sec", idx)) for idx, f in enumerate(frames)]
+                lats = np.interp(temps_images, df_gps["temps_s"], df_gps["lat"])
+                lons = np.interp(temps_images, df_gps["temps_s"], df_gps["lon"])
+                for idx, f in enumerate(frames):
+                    points.append({
+                        "idx": idx,
+                        "sec": f.get("sec", idx),
+                        "frame_nom": f.get("frame_nom", ""),
+                        "pk": f.get("pk", ""),
+                        "dist_m": round(float(f.get("dist_m", 0.0)), 1),
+                        "lat": float(lats[idx]),
+                        "lon": float(lons[idx]),
+                        "collision": bool(f.get("collision", False)),
+                        "collision_type": f.get("collision_type", ""),
+                        "intrusion_pct": float(f.get("intrusion_pct", 0.0)),
+                        "img_path": f.get("img_path", ""),
+                    })
 
     if not mode_geo:
         points = []
@@ -242,6 +245,11 @@ def _preparer_donnees_leaflet(frames, chemin_gps_csv=None, dossier_sortie="outpu
                 "intrusion_pct": float(f.get("intrusion_pct", 0.0)),
                 "img_path": f.get("img_path", ""),
             })
+
+    for p in points:
+        f = frames[p["idx"]] if p["idx"] < len(frames) else {}
+        p["vitesse_kmh"] = f.get("vitesse_kmh")
+        p["source_position"] = f.get("source_position", "")
 
     code_iso = _normaliser_code_pays(pays_iso3)
     centre_pays = CENTRES_PAYS_ISO3.get(code_iso, (9.08, 8.68, 6))
@@ -289,7 +297,7 @@ def exporter_dashboard_interactif_3d(
     cartes_incidents_html = ""
     for f in frames_intrusions:
         sec = f.get("sec", 0)
-        minutes, secondes = divmod(sec, 60)
+        minutes, secondes = divmod(int(sec), 60)
         heures, minutes = divmod(minutes, 60)
         timestamp_str = f"{heures:02d}:{minutes:02d}:{secondes:02d}"
         img_src = f.get("img_path", "")
@@ -301,7 +309,8 @@ def exporter_dashboard_interactif_3d(
         <div class="incident-card">
             <div class="incident-header">
                 <span class="badge badge-danger">INTRUSION 3D</span>
-                <strong>Position :</strong> <span class="pk-highlight">{f.get('pk', '-')}</span> (+{f.get('dist_m', 0.0)} m) |
+                <strong>Position :</strong> <span class="pk-highlight">{f.get('pk', '-')}</span> (+{f.get('dist_m', 0.0)} m{'' if f.get('source_position') == 'GPS' else ', estimée'}) |
+                <strong>Vitesse :</strong> {f.get('vitesse_kmh', '-')} km/h |
                 <strong>Frame :</strong> {f.get('frame_nom', '-')} |
                 <strong>Timestamp :</strong> {timestamp_str} ({sec}s) |
                 <strong>Objet(s) :</strong> {f.get('collision_type', '-')} |
@@ -795,7 +804,8 @@ def exporter_dashboard_interactif_3d(
                 ? `${{p.lat.toFixed(6)}}, ${{p.lon.toFixed(6)}}`
                 : `Local (${{p.lat}} m, ${{p.lon}} m)`;
             document.getElementById('mapInfoBox').innerHTML = `
-                <div><strong>Position :</strong> ${{p.pk}} (+${{p.dist_m}} m) — ${{p.frame_nom}}</div>
+                <div><strong>Position :</strong> ${{p.pk}} (+${{p.dist_m}} m${{p.source_position === 'GPS' ? '' : ', estimée'}}) — ${{p.frame_nom}}</div>
+                <div><strong>Vitesse :</strong> ${{p.vitesse_kmh ?? '-'}} km/h (${{p.source_position || '-'}})</div>
                 <div><strong>Coordonnées :</strong> ${{coordTxt}}</div>
                 <div><strong>Statut :</strong> ${{p.collision ? '<span style="color:#ef4444;font-weight:700;">INTRUSION 3D (' + p.collision_type + ')</span>' : '<span style="color:#22c55e;font-weight:700;">VOIE LIBRE</span>'}}</div>
                 <div><strong>Intrusion max :</strong> ${{p.intrusion_pct}} %</div>
@@ -906,7 +916,7 @@ def exporter_dashboard_interactif_3d(
             const d = DATA[i];
             document.getElementById('imgBox').innerHTML = d.img_path ? `<a href="${{d.img_path}}" target="_blank" style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;"><img src="${{d.img_path}}"></a>` : `<span style="color:#64748b;">Image absente</span>`;
             const statutHtml = d.collision ? `<span style="color:#ef4444; font-weight:700;">DANGER 3D (${{d.collision_type}})</span>` : (d.zone_alerte !== 'Dégagé' ? `<span style="color:#f59e0b; font-weight:700;">${{d.zone_alerte}}</span>` : '<span style="color:#22c55e; font-weight:700;">VOIE LIBRE</span>');
-            document.getElementById('infoBox').innerHTML = `<div><strong>Frame :</strong> ${{d.frame_nom}} (${{d.sec}}s) | <strong>PK :</strong> ${{d.pk}}</div><div><strong>Statut :</strong> ${{statutHtml}} | <strong>Intrusion :</strong> ${{d.intrusion_pct}} %</div><div><strong>Végétation :</strong> ${{d.pct_vegetation}} % | <strong>Infra/Bâti :</strong> ${{d.pct_infrastructure || 0}} %</div>`;
+            document.getElementById('infoBox').innerHTML = `<div><strong>Frame :</strong> ${{d.frame_nom}} (${{d.sec}}s) | <strong>PK :</strong> ${{d.pk}}${{d.source_position === 'GPS' ? '' : ' (estimé)'}} | <strong>Vitesse :</strong> ${{d.vitesse_kmh ?? '-'}} km/h</div><div><strong>Statut :</strong> ${{statutHtml}} | <strong>Intrusion :</strong> ${{d.intrusion_pct}} %</div><div><strong>Végétation :</strong> ${{d.pct_vegetation}} % | <strong>Infra/Bâti :</strong> ${{d.pct_infrastructure || 0}} %</div>`;
         }}
 
         canvas.addEventListener('click', (e) => {{

@@ -28,7 +28,7 @@ if BASE_DIR not in sys.path:
 from object_classes import categoriser_classe, charger_noms_classes
 from object_tracking import DynamicObjectTracker
 import config
-from utils import chemin_gps_valide, lire_image
+from utils import chemin_gps_valide, charger_trace_distance, lire_image, position_image, vitesse_objet_ms
 from analysis_2d import (
     tri_naturel,
     resoudre_chemin_csv,
@@ -106,6 +106,15 @@ def _charger_manifeste_preprocessing(dossier_dataset):
         except Exception:
             pass
     return video_nom, infos_par_frame
+
+
+def _temps_reel_image(infos_manifeste, nom_frame):
+    """Instant réel (s) de l'image dans la vidéo, lu dans frames_info.csv ; None s'il est absent."""
+    try:
+        t = float(infos_manifeste[nom_frame]["temps_s"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return int(t) if t.is_integer() else round(t, 2)
 
 
 def _construire_rails_payload_2d(u_centre, v_centre, w_px, W, H, meta_frame):
@@ -282,6 +291,11 @@ def traiter_donnees_profondeur(
     print(f"[INFO-3D] Trajectoire rails chargée depuis : {chemin_csv}")
     df_trajectoire = pd.read_csv(chemin_csv)
 
+    # Distance parcourue : mesurée sur la trace GPS si elle existe, sinon vitesse constante (estimation)
+    trace_gps = charger_trace_distance(chemin_gps_valide(CHEMIN_GPS_CSV), prefixe="[DISTANCE-3D]")
+    nb_hors_plage_gps = 0
+    position_prec = None   # position de l'image précédente (avance du train entre deux images)
+
     segmenter = None
     if utiliser_segformer_live:
         segmenter = SceneSegmenter()
@@ -338,18 +352,34 @@ def traiter_donnees_profondeur(
     if GABARIT_2D_SOL:
         os.makedirs(dir_visuels_2d_inter, exist_ok=True)
 
+    repli_temps_signale = False
     for i in range(nb_total):
-        sec = i
-        dist_m = sec * config.VITESSE_MS
-        pk_km = config.PK_DEPART_KM + (dist_m / 1000.0)
-        pk_str = f"PK {int(pk_km)}+{int(round((pk_km - int(pk_km)) * 1000.0)):03d}"
-
         if fichiers_img and i < len(fichiers_img):
             img_path = fichiers_img[i]
             nom_frame = os.path.splitext(os.path.basename(img_path))[0]
         else:
-            nom_frame = f"frame_{sec:04d}"
+            nom_frame = f"frame_{i:04d}"
             img_path = os.path.join(dir_images, f"{nom_frame}.jpg")
+
+        # Instant réel de l'image (frames_info.csv) : indépendant du pas d'échantillonnage.
+        # Repli si l'info manque : 1 image = 1 seconde (ancien comportement).
+        sec = _temps_reel_image(infos_manifeste, nom_frame)
+        if sec is None:
+            sec = i
+            if not repli_temps_signale:
+                print("[AVERTISSEMENT-3D] Temps réel des images introuvable (frames_info.csv) : 1 image = 1 seconde supposée.")
+                repli_temps_signale = True
+        position = position_image(trace_gps, sec, config.VITESSE_MS)
+        dist_m, vitesse_kmh = position["dist_m"], position["vitesse_kmh"]
+        nb_hors_plage_gps += int(position["hors_plage"])
+        # Entre l'image précédente et celle-ci : avance réelle du train et durée réelle
+        if position_prec is not None:
+            avance_train_m = dist_m - position_prec["dist_m"]
+            duree_images_s = position["temps_reel_s"] - position_prec["temps_reel_s"]
+        else:
+            avance_train_m, duree_images_s = config.VITESSE_MS, 1.0
+        pk_km = config.PK_DEPART_KM + (dist_m / 1000.0)
+        pk_str = f"PK {int(pk_km)}+{int(round((pk_km - int(pk_km)) * 1000.0)):03d}"
 
         txt_candidates = glob.glob(os.path.join(dir_labels, f"*{nom_frame}*.txt"))
         label_path = txt_candidates[0] if txt_candidates else os.path.join(dir_labels, f"{nom_frame}.txt")
@@ -679,7 +709,7 @@ def traiter_donnees_profondeur(
                         cur, prev = current_tracked_objects[cur_idx], previous_tracked_objects[prev_idx]
                         obj_id = prev["assigned_id"]
                         cur["assigned_id"] = obj_id
-                        vitesse_reelle_ms = np.hypot(cur["pos_3d"][0] - prev["pos_3d"][0], (cur["pos_3d"][1] - prev["pos_3d"][1]) + config.VITESSE_MS)
+                        vitesse_reelle_ms = vitesse_objet_ms(prev["pos_3d"], cur["pos_3d"], avance_train_m, duree_images_s)
                         cur["vitesse_reelle_kmh"] = vitesse_reelle_ms * 3.6
                         cur["est_en_mouvement"] = vitesse_reelle_ms >= config.SEUIL_VITESSE_MOUVEMENT_MS
 
@@ -764,6 +794,8 @@ def traiter_donnees_profondeur(
 
         frames_data.append({
             "sec": sec, "frame_nom": nom_frame, "dist_m": round(dist_m, 1), "pk": pk_str,
+            "vitesse_kmh": round(vitesse_kmh, 1), "source_position": position["source"],
+            "lat_gps": position["lat_gps"], "lon_gps": position["lon_gps"],
             "collision": collision, "zone_alerte": zone_alerte_max,
             "collision_type": " + ".join(collision_labels) if collision else zone_alerte_max,
             "intrusion_pct": round(intrusion_pct, 1),
@@ -773,6 +805,11 @@ def traiter_donnees_profondeur(
             **bilan_2d,
             "img_path": img_annot_path,
         })
+        position_prec = position
+
+    if nb_hors_plage_gps:
+        print(f"[AVERTISSEMENT-3D] {nb_hors_plage_gps} image(s) hors de la période couverte par le GPS : "
+              "distance prolongée avec la vitesse en bout de trace.")
 
     os.makedirs(DOSSIER_GABARIT, exist_ok=True)
     df_frames_final = pd.DataFrame(frames_data)
@@ -889,6 +926,7 @@ def traiter_donnees_profondeur(
         "tableau_gabarits": tableau_gabarits,
         "trajectoires_objets": trajectoires_objets_log,
         "dossier_dataset": dossier_dataset,
+        "source_position": position_prec["source"] if position_prec else "",
         "timings": timings,
     }
 
@@ -911,7 +949,6 @@ def _executer_sig_puis_html_leaflet(res, dossier_sortie, gps_valide):
                 res,
                 chemin_gps_csv=gps_valide,
                 dossier_sortie=dossier_sortie,
-                sens_inverse=False,
             )
         except Exception as e:
             print(f"[AVERTISSEMENT-OSM] Recalage OSM ignoré ({e}), poursuite avec shapefile_export.")

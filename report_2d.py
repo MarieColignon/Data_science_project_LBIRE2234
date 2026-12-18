@@ -32,7 +32,7 @@ def exporter_dashboard_unifie(resultat, dossier_sortie="output", nom_fichier="ra
     cartes_incidents_html = ""
     for f in frames_intrusions:
         sec = f.get("sec", 0)
-        minutes, secondes = divmod(sec, 60)
+        minutes, secondes = divmod(int(sec), 60)
         heures, minutes = divmod(minutes, 60)
         timestamp_str = f"{heures:02d}:{minutes:02d}:{secondes:02d}"
         img_src = f.get("img_path", "")
@@ -47,7 +47,8 @@ def exporter_dashboard_unifie(resultat, dossier_sortie="output", nom_fichier="ra
         <div class="incident-card">
             <div class="incident-header">
                 <span class="badge badge-danger">INTRUSION</span>
-                <strong>Position :</strong> <span class="pk-highlight">{f.get('pk', '-')}</span> (+{f.get('dist_m', 0.0)} m) |
+                <strong>Position :</strong> <span class="pk-highlight">{f.get('pk', '-')}</span> (+{f.get('dist_m', 0.0)} m{'' if f.get('source_position') == 'GPS' else ', estimée'}) |
+                <strong>Vitesse :</strong> {f.get('vitesse_kmh', '-')} km/h |
                 <strong>Frame :</strong> {f.get('frame_nom', '-')} |
                 <strong>Timestamp :</strong> {timestamp_str} ({sec}s) |
                 <strong>Objet(s) :</strong> {f.get('collision_type', '-')} |
@@ -438,7 +439,7 @@ def exporter_dashboard_unifie(resultat, dossier_sortie="output", nom_fichier="ra
             }}
 
             infoBox.innerHTML = `
-                <div><strong>Frame :</strong> ${{d.frame_nom}} (${{d.sec}}s) | <strong>PK :</strong> ${{d.pk}} (${{d.dist_m}} m)</div>
+                <div><strong>Frame :</strong> ${{d.frame_nom}} (${{d.sec}}s) | <strong>PK :</strong> ${{d.pk}} (${{d.dist_m}} m${{d.source_position === 'GPS' ? '' : ', estimée'}}) | <strong>Vitesse :</strong> ${{d.vitesse_kmh ?? '-'}} km/h</div>
                 <div><strong>Statut :</strong> ${{statutHtml}} | <strong>Intrusion max :</strong> ${{d.intrusion_pct}} %</div>
                 <div><strong>Personnes :</strong> ${{d.nb_personnes}} | <strong>Véhicules :</strong> ${{d.nb_voitures}} | <strong>Végétation :</strong> ${{d.pct_vegetation}} %</div>
             `;

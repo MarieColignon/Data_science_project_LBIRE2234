@@ -17,6 +17,7 @@ from flask import Flask, Response, jsonify, render_template, request, send_from_
 
 import config
 import main as pipeline_main
+from utils import lire_gps_csv, resume_gps
 
 app = Flask(__name__)
 BASE_DIR = Path(__file__).resolve().parent
@@ -367,6 +368,8 @@ def stocker():
     }
 
     nouveau_nom = ""
+    info_gps = ""
+    avertissement_gps = ""
     if video and video.filename:
         ext = os.path.splitext(video.filename)[1]
         if not nom_choisi:
@@ -379,6 +382,14 @@ def stocker():
         if fichier_gps_csv and fichier_gps_csv.filename:
             chemin_gps_sauve = str((DOSSIER_STOCKAGE / f"{nom_choisi}_gps.csv").resolve())
             fichier_gps_csv.save(chemin_gps_sauve)
+            # Vérification immédiate : un fichier qui n'est pas un GPS est refusé (la vidéo reste ajoutée)
+            try:
+                info_gps = f"GPS accepté : {resume_gps(lire_gps_csv(chemin_gps_sauve))}."
+            except Exception as exc:
+                motif = str(exc).replace(Path(chemin_gps_sauve).name, fichier_gps_csv.filename)
+                avertissement_gps = f"GPS refusé : {motif} La vidéo sera analysée sans géolocalisation."
+                os.remove(chemin_gps_sauve)
+                chemin_gps_sauve = None
 
         info_gabarit = {"mode": mode_gabarit}
         if mode_gabarit in ("Custom dimensions", "Dimensions personnalisées"):
@@ -414,7 +425,8 @@ def stocker():
     noms_en_attente = [v["nom"] for v in videos_enregistrees]
     dossier_prevu = str(Path(dossier_sortie_choisi) / f"{nom_choisi or 'run'}_<horodatage>")
     return jsonify({
-        "statut": f"Vidéo '{nouveau_nom}' ajoutée à la liste !",
+        "statut": f"Vidéo '{nouveau_nom}' ajoutée à la liste !" + (f" {info_gps}" if info_gps else ""),
+        "avertissement": avertissement_gps,
         "dossier_output": dossier_prevu,
         "videos_en_attente": noms_en_attente,
     })

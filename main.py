@@ -29,7 +29,7 @@ if str(DEPOT) not in sys.path:
     sys.path.insert(0, str(DEPOT))
 
 import config
-from utils import chemin_gps_valide, lire_image
+from utils import chemin_gps_valide, lire_gps_csv, lire_image, resume_gps
 
 FICHIER_DONNEES = DEPOT / "donnees.json"
 
@@ -318,7 +318,8 @@ def generer_listing_outputs(dossier_run, dossier_inter, temps_etapes, segformer_
     else:
         sections.append((
             "4. Analyse 2D (analysis_2d.py + report_2d.py + straight_track_plot.py)", dossier_run, [
-                "sorties_analyse/resultat_*.jpg", "output/rapport_unifie.html", "output/shapefiles_train_et_intrusions.zip"
+                "sorties_analyse/resultat_*.jpg", "output/rapport_unifie.html",
+                "output/shapefiles/*.shp", "output/shapefiles_train_et_intrusions_3d.zip",
             ],
         ))
     if video_actif:
@@ -446,11 +447,18 @@ def main():
     # CSV GPS : uniquement celui fourni avec la vidéo (résolu AVANT chdir dans dossier_run)
     gps_fourni = REGLAGES.get("gps_csv")
     gps_resolu = chemin_gps_valide(chemin_depot(gps_fourni)) if gps_fourni else None
+    REGLAGES["gps_csv"] = None
     if gps_resolu:
-        REGLAGES["gps_csv"] = gps_resolu
-        print(f"  [GPS] Fichier GPS de la vidéo : {gps_resolu}")
+        # Formats GPS A et B (utils.lire_gps_csv) : un fichier illisible est ignoré dès maintenant
+        try:
+            resume = resume_gps(lire_gps_csv(gps_resolu))
+            REGLAGES["gps_csv"] = gps_resolu
+            print(f"  [GPS] Fichier GPS de la vidéo : {gps_resolu}")
+            print(f"  [GPS] {resume}")
+        except Exception as exc:
+            print(f"  [GPS] ATTENTION : fichier GPS illisible ({exc}) : analyse sans géolocalisation.")
+            gps_resolu = None
     elif gps_fourni:
-        REGLAGES["gps_csv"] = None
         print(f"  [GPS] ATTENTION : fichier GPS introuvable ({gps_fourni}) : analyse sans géolocalisation.")
     else:
         print("  [GPS] Aucun fichier GPS fourni : analyse sans géolocalisation (pas de carte ni de shapefiles).")
@@ -611,6 +619,13 @@ def main():
         app.exporter_png_rectiligne(resultat)
         if not REGLAGES["utiliser_3d"]:
             app.exporter_dashboard_interactif(resultat)
+            if gps_resolu:
+                # Mode 2D : mêmes shapefiles GPS que le mode 3D (points du train + intrusions)
+                try:
+                    from shapefile_export import exporter_shapefiles_gps_3d
+                    exporter_shapefiles_gps_3d(resultat, dossier_sortie="output", chemin_gps_csv=gps_resolu)
+                except Exception as exc:
+                    print(f"[AVERTISSEMENT-SIG] Export Shapefiles 2D ignoré : {exc}")
         dt_sig_dash = time.perf_counter() - t_exports_0
 
     dt = time.perf_counter() - t0

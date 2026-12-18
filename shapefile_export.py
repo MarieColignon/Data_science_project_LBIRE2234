@@ -8,19 +8,36 @@ import zipfile
 import pandas as pd
 import geopandas as gpd
 from shapely.geometry import Point, LineString
-from utils import dms_vers_decimal
+from utils import lire_gps_csv
+
+# Écart de temps maximal (s) entre une image et le point GPS auquel on la rattache
+TOLERANCE_APPARIEMENT_S = 1.0
 
 
 def exporter_shapefiles_gps_3d(resultat, dossier_sortie, chemin_gps_csv):
     if not os.path.exists(chemin_gps_csv):
         raise FileNotFoundError(f"Fichier GPS introuvable : {chemin_gps_csv}")
 
-    df_gps = pd.read_csv(chemin_gps_csv)
-    df_gps["lat_dd"] = df_gps["latitude"].apply(dms_vers_decimal)
-    df_gps["lon_dd"] = df_gps["longitude"].apply(dms_vers_decimal)
+    # Formats GPS A et B : temps_s, lat, lon, date, heure (voir utils.lire_gps_csv)
+    df_gps = lire_gps_csv(chemin_gps_csv).rename(columns={"lat": "lat_dd", "lon": "lon_dd"})
+    df_gps["i_gps"] = df_gps.index
 
+    # Chaque image est rattachée au point GPS le plus proche dans le temps ("sec" = instant réel
+    # de l'image). Si plusieurs images tombent sur le même point, on garde la plus proche.
     df_frames = pd.DataFrame(resultat["frames"])
-    df_merged = pd.merge(df_gps, df_frames, left_on="seconde_video", right_on="sec", how="left")
+    df_frames["temps_s"] = df_frames["sec"].astype(float)
+    df_frames = df_frames.sort_values("temps_s").reset_index(drop=True)
+    appariement = pd.merge_asof(
+        df_frames, df_gps[["temps_s", "i_gps"]], on="temps_s",
+        direction="nearest", tolerance=TOLERANCE_APPARIEMENT_S,
+    ).dropna(subset=["i_gps"])
+    appariement["i_gps"] = appariement["i_gps"].astype(int)
+    appariement["_ecart"] = (appariement["temps_s"] - df_gps.loc[appariement["i_gps"], "temps_s"].values).abs()
+    appariement = (appariement.sort_values("_ecart").drop_duplicates("i_gps")
+                   .drop(columns=["temps_s", "_ecart"]))
+    df_merged = df_gps.merge(appariement, on="i_gps", how="left")
+    print(f"[SIG] {len(appariement)}/{len(df_frames)} images rattachées à un point GPS "
+          f"(sur {len(df_gps)} points, écart max {TOLERANCE_APPARIEMENT_S:g} s).")
 
     dossier_shp = os.path.join(dossier_sortie, "shapefiles")
     os.makedirs(dossier_shp, exist_ok=True)
@@ -28,7 +45,7 @@ def exporter_shapefiles_gps_3d(resultat, dossier_sortie, chemin_gps_csv):
 
     gdf_train_pts = gpd.GeoDataFrame(
         {
-            "sec_video": df_merged["seconde_video"].astype(int),
+            "sec_video": df_merged["temps_s"].round(2),
             "date": df_merged["date"],
             "heure": df_merged["heure"],
             "pk": df_merged["pk"].fillna(""),
@@ -65,7 +82,7 @@ def exporter_shapefiles_gps_3d(resultat, dossier_sortie, chemin_gps_csv):
     if not df_intrus.empty:
         gdf_intrus = gpd.GeoDataFrame(
             {
-                "sec_video": df_intrus["seconde_video"].astype(int),
+                "sec_video": df_intrus["temps_s"].round(2),
                 "date": df_intrus["date"],
                 "heure": df_intrus["heure"],
                 "pk": df_intrus["pk"].fillna(""),
