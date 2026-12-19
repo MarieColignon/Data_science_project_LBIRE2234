@@ -16,7 +16,7 @@ Les jeux de données et les poids ne sont pas versionnés. Voir la section
 Origine : ces fichiers sont repris de la branche `main` (`YOLO26/` et
 `detection_rails_et_gabarit_2d/src/`) sans modification, sauf
 `yolo_rails/train_yolo_rails.py`, qui est la partie entraînement du script
-`YOLO26/script` (commit `4a67779`).
+`YOLO26/script`.
 
 Correspondance vérifiée avec les métadonnées enregistrées dans chaque fichier de poids :
 
