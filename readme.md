@@ -10,7 +10,7 @@ pip install -r requirements.txt
 `git` doit être installé (le paquet `clip`, requis par YOLOE, s'installe depuis GitHub).
 Alternative : `python requirements.py` installe les paquets manquants un par un.
 
-Placer ensuite les poids des modèles (voir section 7). Le fichier `standard_ferroviaire_Afrique.csv`
+Placez ensuite les poids des modèles (voir section 7). Le fichier `standard_ferroviaire_Afrique.csv`
 doit rester à la racine du projet (écartement des rails par pays).
 
 ## 2. Lancer une analyse
