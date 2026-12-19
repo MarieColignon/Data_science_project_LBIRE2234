@@ -10,7 +10,7 @@ pip install -r requirements.txt
 `git` doit être installé (le paquet `clip`, requis par YOLOE, s'installe depuis GitHub).
 Alternative : `python requirements.py` installe les paquets manquants un par un.
 
-Placer ensuite les poids des modèles (voir section 7). Le fichier `standard_ferroviaire_Afrique.csv`
+Placez ensuite les poids des modèles (voir section 7). Le fichier `standard_ferroviaire_Afrique.csv`
 doit rester à la racine du projet (écartement des rails par pays).
 
 ## 2. Lancer une analyse
@@ -19,7 +19,7 @@ doit rester à la racine du projet (écartement des rails par pays).
 ```sh
 python app.py
 ```
-Le navigateur s'ouvre sur http://127.0.0.1:5000/LBIRE2234. Déposer la vidéo (et, si possible,
+Le navigateur s'ouvre sur une page HTML. Déposer la vidéo (et, si possible,
 son CSV GPS), choisir les réglages, cliquer sur **Ajouter la vidéo et ses paramètres à la liste**,
 puis sur **Lancer l'analyse**.
 Le rapport s'ouvre automatiquement à la fin.
@@ -60,8 +60,8 @@ ou sans temps vidéo est refusé dès l'envoi.
 
 | Format | Colonnes | Exemple |
 |---|---|---|
-| A | `seconde_video`, `date`, `heure`, `latitude`, `longitude` (degrés-minutes-secondes ou décimal) | `donnees_gps_video.csv` (vidéo de 3 min, Ibadan, 1 point/s) |
-| B | `video_time_s`, `utc_time`, `latitude`, `longitude`, `speed_kmh` (décimal) | `video_gps.csv` (vidéo accélérée x10, Belgique, 1 point / 0,2 s) |
+| A | `seconde_video`, `date`, `heure`, `latitude`, `longitude` (degrés-minutes-secondes ou décimal) |
+| B | `video_time_s`, `utc_time`, `latitude`, `longitude`, `speed_kmh` (décimal) |
 
 Le temps vidéo sert à associer chaque image à sa position ; la date/heure (ou `utc_time`) sert à
 calculer les vitesses réelles.
