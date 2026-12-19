@@ -114,7 +114,7 @@ Chaque analyse crée `resultats_main/<nom>_<date_heure>/` (ou le dossier choisi 
     ├── trajet_recale_osm.shp           (si GPS et OSM joignable)
     └── shapefiles/ + shapefiles_train_et_intrusions_3d.zip   (si GPS)
 ```
-Chaque fichier n'est écrit qu'une fois. En mode 2D, les images annotées sont dans `sorties_analyse/`
+En mode 2D, les images annotées sont dans `sorties_analyse/`
 et le rapport est `output/rapport_unifie.html`.
 
 ## 6. Position des intrusions et échantillonnage
