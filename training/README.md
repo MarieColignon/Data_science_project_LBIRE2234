@@ -18,7 +18,7 @@ Origine : ces fichiers sont repris de la branche `main` (`YOLO26/` et
 `yolo_rails/train_yolo_rails.py`, qui est la partie entraînement du script
 `YOLO26/script`.
 
-Correspondance vérifiée avec les métadonnées enregistrées dans chaque fichier de poids :
+Métadonnées enregistrées dans chaque fichier de poids :
 
 | Poids | Métadonnées du checkpoint |
 |---|---|
@@ -42,7 +42,7 @@ python train_yolo_rails.py
 ```
 
 Il faut d'abord renseigner `DATA_YAML` dans le script. Le `data.yaml` et les
-images annotées du jeu d'origine ne sont pas dans le dépôt.
+images annotées du jeu d'origine sont disponible dans le release suivant : https://github.com/MarieColignon/Data_science_project_LBIRE2234/releases/tag/v1
 
 ---
 
@@ -77,8 +77,6 @@ python -m railtsv.cli evaluate --checkpoint ... --manifest ... --out ...
 Chaque commande accepte `--help`. Les tâches disponibles (`--task`) sont
 `binary`, `tsv`, `corridor`, `railsem_track` et `railsem_egopath`.
 
-Résultat de développement rapporté par l'auteur : Dice de 97,27 % sur 12 images TSV.
-
 ---
 
 ## 3. Déchets (`dechets/`)
@@ -100,9 +98,6 @@ python evaluate_original_coco.py --dataset ... --evaluation ... --out ...
 
 `train_litter.py` refuse d'écrire dans un dossier existant et ne télécharge rien
 lui-même : `yolo26n-seg.pt` doit déjà être présent en local.
-
-Résultat rapporté par l'auteur sur le test TACO original (173 images, 452 objets) :
-AP50–95 = 31,77 %.
 
 ---
 
