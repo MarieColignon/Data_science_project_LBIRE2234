@@ -42,7 +42,7 @@ python train_yolo_rails.py
 ```
 
 Il faut d'abord renseigner `DATA_YAML` dans le script. Le `data.yaml` et les
-images annotées du jeu d'origine sont disponible dans le release suivant : https://github.com/MarieColignon/Data_science_project_LBIRE2234/releases/tag/v1
+images annotées du jeu d'origine sont disponibles dans le release suivant : https://github.com/MarieColignon/Data_science_project_LBIRE2234/releases/tag/v1
 
 ---
 
